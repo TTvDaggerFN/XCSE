@@ -1,0 +1,14 @@
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+
+# Local build output
+build/
+dist/
+Output/
+*.egg-info/
+
+# Local backups, downloads and logs
+*.xcse-settlement-backup-*
