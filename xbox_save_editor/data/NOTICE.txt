@@ -1,0 +1,10 @@
+nms_mapping.json
+
+Source: MBINCompiler release v7.15.2-pre1 (mapping.json)
+Author: monkeyman192 and MBINCompiler contributors
+URL: https://github.com/monkeyman192/MBINCompiler
+License: GNU Lesser General Public License v3.0 (see LICENSE-LGPL-3.0.txt)
+
+The file maps the game's three-character JSON keys to readable No Man's Sky
+field names. XCSE uses it only to show friendly labels and find known fields.
+XCSE does not rename keys in a save file.

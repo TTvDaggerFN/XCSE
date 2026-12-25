@@ -1,9 +1,9 @@
 SUPERSEDED - HISTORICAL REFERENCE ONLY (XCSE 3.0.0 era, "v5").
 
-XCSE 24.0.1 no longer reads these reference folders. The live cloud backend is
+XCSE 24.0.2 no longer reads these reference folders. The live cloud backend is
 xbox_save_editor\nms_cloud\ and its status is reported by
 xbox_save_editor\cloud_sync.py (inspect_cloud_backend).
-See README.md and TESTING_REPORT.md in XCSE 24.0.1 for the current status:
+See README.md and TESTING_REPORT.md in XCSE 24.0.2 for the current status:
 download and upload are both marked EXPERIMENTAL, uploads require an explicit
 preview, verified before-upload backup, Xbox cloud lock and conflict checks,
 cloud read-back verification, and a before/after backup pair.

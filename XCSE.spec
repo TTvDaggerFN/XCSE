@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec for XCSE - Xbox Cloud Save Editor 24.0.1.
+"""PyInstaller spec for XCSE - Xbox Cloud Save Editor 24.0.2.
 
 Build on Windows 10/11 x64 with:
     py -m PyInstaller --noconfirm --clean XCSE.spec
@@ -14,9 +14,12 @@ NMS = ROOT / "xbox_save_editor" / "nms_cloud"
 # Backend modules are loaded by name at run time, so list them explicitly.
 NMS_MODULES = [
     "backup", "common", "discovery", "download", "errors", "games", "native_bridge",
-    "nmse", "repair", "settlements", "storage", "transport", "upload", "uploads", "workspaces",
+    "nmse", "repair", "save_codec", "settlements", "storage", "transport", "upload", "uploads",
+    "workspaces",
 ]
-hiddenimports = ["xbox_save_editor.nms_cloud." + name for name in NMS_MODULES]
+hiddenimports = ["xbox_save_editor.nms_cloud." + name for name in NMS_MODULES] + [
+    "xbox_save_editor.save_editor", "xbox_save_editor.json_editor",
+]
 
 a = Analysis(
     # Entry script must use absolute imports only: PyInstaller runs it as a
@@ -28,6 +31,9 @@ a = Analysis(
         (str(NMS / "windows" / "launch_xbox_app_broker.ps1"), "xbox_save_editor/nms_cloud/windows"),
         (str(NMS / "windows" / "native_storage_broker.ps1"), "xbox_save_editor/nms_cloud/windows"),
         (str(NMS / "LICENSE"), "xbox_save_editor/nms_cloud"),
+        (str(ROOT / "xbox_save_editor" / "data" / "nms_mapping.json"), "xbox_save_editor/data"),
+        (str(ROOT / "xbox_save_editor" / "data" / "NOTICE.txt"), "xbox_save_editor/data"),
+        (str(ROOT / "xbox_save_editor" / "data" / "LICENSE-LGPL-3.0.txt"), "xbox_save_editor/data"),
         (str(ROOT / "assets" / "xcse.ico"), "assets"),
         (str(ROOT / "assets" / "xcse_logo.png"), "assets"),
         (str(ROOT / "title_metadata.json"), "."),

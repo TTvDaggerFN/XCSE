@@ -3,6 +3,75 @@
 All notable changes to **XCSE - Xbox Cloud Save Editor** by **Dagger Development Team**.
 This project follows a simple version scheme. Copyright © 2026 Dagger Development Team.
 
+## [24.0.2] - 2026-12-25
+
+Full graphical No Man's Sky save editor in the Editor tab, with a built-in save decoder and
+encoder. No NMSE or other third-party editor is required.
+
+### Added
+
+- **Built-in save codec** (`xbox_save_editor/nms_cloud/save_codec.py`): pure-Python LZ4 block
+  compressor and decompressor; decodes and encodes `HGSAVEV2` frames, NMS LZ4 streams
+  (`0xE5A1EDFE` 16-byte headers, 512 KiB chunks), raw LZ4 blocks, plain JSON payloads
+  (Latin-1 or UTF-8, optional trailing NUL) and UTF-8 JSON files. No third-party Python
+  package is needed.
+- **Save Editor model** (`xbox_save_editor/save_editor.py`): strict JSON parsing that keeps
+  exact float text (`RawFloat`), duplicate-key rejection, JSON Pointer tree operations,
+  active-save detection, readable key map, graphical field specs and sections, node
+  edit/rename/add/delete, and save with timestamped backup, atomic write, read-back
+  validation and rollback.
+- **Graphical Save Editor** in the Editor tab (now **Save Editor**):
+  - left list with Save overview, Player, Starships, Multi-tools, Settlements, Frigates,
+    Exocraft, Companions, Inventories and All values (only sections present in the save
+    are shown);
+  - form fields with APPLY CHANGES, record and inventory/slot selectors, currency fields
+    shown as unsigned values (Units, Nanites, Quicksilver) and stored as the game stores them;
+  - **All values**: full JSON tree with readable field names, search, value editor, key
+    rename, add child, delete and open-in-raw-JSON, plus graphical UNDO/REDO;
+  - **RAW JSON** fallback with format/compact, JSON tree view, validate, find/replace,
+    changed-line highlighting and comparison;
+  - **OPEN SAVE**, **SAVE**, **SAVE AS…**, **RELOAD**, **VALIDATE**, **COMPARE…**.
+- Bundled **MBINCompiler `mapping.json`** (7.15.2-pre1) as
+  `xbox_save_editor/data/nms_mapping.json` under LGPL-3.0, with `NOTICE.txt` and
+  `LICENSE-LGPL-3.0.txt`, to show readable field names. Keys are never renamed
+  automatically. Included in `XCSE.spec` and the installer docs.
+- **Save Tools** page replaces the NMS Toolkit page: OPEN SAVE IN EDITOR, OPEN DOWNLOAD IN
+  EDITOR, INSPECT SAVE FILE, OPEN DOWNLOADS, VALIDATE JSON, SCAN DECODED SAVE FOLDER,
+  OPEN SCAN FOLDER and SAVE DIAGNOSTICS REPORT.
+- Tests: `tests/test_save_codec.py` and `tests/test_save_editor.py`; static GUI wiring test
+  in `tests/test_ui_static.py`.
+
+### Changed
+
+- Xbox Cloud Sync workflow is now **1. DOWNLOAD**, **2. OPEN IN SAVE EDITOR**,
+  **3. UPLOAD**, **RESTORE ORIGINALS**. The second button opens a downloaded editable save
+  directly in the built-in Save Editor; it no longer exports to NMSE.
+- Dashboard: the NMSE card is replaced by **BUILT-IN SAVE EDITOR** (READY / FILE OPEN);
+  quick action **SAVE EDITOR**; hero text describes the built-in editor.
+- Sidebar: **Save Editor** (graphical and raw) and **Save Tools** (inspect and diagnostics).
+- Settlement Recovery text now explains how to use decoded JSON with the built-in Save
+  Editor and Save As instead of NMSE export/import.
+- Version bumped to **24.0.2** in metadata, installer, spec, build scripts, source package,
+  docs and tests; `XCSE.spec` includes `save_codec`, `save_editor`, `json_editor` and the
+  mapping data files; `cloud_sync.ACTIVE_MODULES` includes `save_codec.py`.
+- `save_editor._parse_float` keeps exact numeric text as `RawFloat` and rejects non-JSON
+  numeric forms such as `01`, `.5` or `1.`.
+
+### Removed from the GUI
+
+- NMSE detection, locate, launch and export/import controls. The legacy
+  `xbox_save_editor/nms_cloud/nmse.py` helper and its tests remain for backward
+  compatibility, but the GUI does not call it.
+
+### Notes and limits
+
+- The built-in codec and editor were tested with synthetic saves for all five formats and
+  round-trips; no real No Man's Sky save was available in the build environment. Test on a
+  disposable save before uploading to Xbox cloud.
+- Windows EXE and installer were not compiled in the Linux build environment.
+- The Tkinter GUI was not opened in the Linux environment (no Tkinter/display); verify the
+  layout on Windows.
+
 ## [24.0.1] - 2026-12-25
 
 Release finalization: completed the desktop application, added the guarded Settlement Repair
@@ -136,4 +205,4 @@ module, hardened file handling, and set version 24.0.1 everywhere.
 
 ---
 
-© 2026 Dagger Development Team · XCSE - Xbox Cloud Save Editor · Version 24.0.1
+© 2026 Dagger Development Team · XCSE - Xbox Cloud Save Editor · Version 24.0.2

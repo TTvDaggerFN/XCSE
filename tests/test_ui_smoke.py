@@ -43,10 +43,10 @@ class GuiSmokeTests(unittest.TestCase):
         try:
             app.withdraw()
             app.update_idletasks()
-            self.assertIn("24.0.1", app.title())
+            self.assertIn("24.0.2", app.title())
             self.assertEqual(set(app.pages), {"dashboard", "saves", "editor", "sync", "nms", "settlement"})
             self.assertEqual(len(app.check_vars), 7)
-            assert APP_VERSION == "24.0.1"
+            assert APP_VERSION == "24.0.2"
         finally:
             app._alive = False
             app.destroy()

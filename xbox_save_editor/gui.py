@@ -2,7 +2,7 @@
 
 Graphite background, Xbox-inspired green, aggressive red actions, metallic gold
 branding, a custom glitch emblem drawn on a canvas and the Dagger Development
-Team copyright. Version 24.0.1.
+Team copyright. Version 24.0.2.
 """
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from . import (APP_COPYRIGHT, APP_NAME, APP_PUBLISHER, APP_SHORT_NAME, APP_TAGLINE,
                APP_VERSION)
+from . import save_editor as save_edit
 from .app_logging import get_logger, log_event, redact
 from .cloud_sync import (describe_error, inspect_cloud_backend, sync_checklist, validate_target)
 from .core import (BackupError, backup_store, export_store_zip, human_size, list_backups, load_settings,
@@ -25,6 +26,7 @@ from .core import (BackupError, backup_store, export_store_zip, human_size, list
 from .json_editor import (JsonValidationError, changed_line_numbers, compare_texts, compact_json_text,
                           find_matches, format_json_text, load_json, parse_json_text, replace_all,
                           safe_save_json_text, tree_rows, validate_json_text)
+from .nms_cloud import save_codec
 
 # --------------------------------------------------------------------------- #
 # Brand theme
@@ -82,6 +84,18 @@ class App(tk.Tk):
         self._editor_dirty = False
         self._editor_find_matches: list[dict] = []
         self._editor_find_pos = -1
+        self._save_meta: dict | None = None
+        self._editor_mode = "graphical"
+        self._graph_sections: list[dict] = []
+        self._graph_section_id = "overview"
+        self._graph_fields: list[dict] = []
+        self._graph_record_index = 0
+        self._graph_inventory_index = 0
+        self._graph_slot_index = 0
+        self._graph_undo: list[str] = []
+        self._graph_redo: list[str] = []
+        self._node_pointer = ""
+        self._node_rows: dict[str, dict] = {}
         self.cloud_busy = False
         self.games: list[dict] = []
         self.nms_report = None
@@ -334,9 +348,9 @@ class App(tk.Tk):
         nav_defs = [
             ("dashboard", "Dashboard", "Overview and activity", "dashboard"),
             ("saves", "Save Library", "Backup, verify, restore", "saves"),
-            ("editor", "Built-in Editor", "JSON workspace", "editor"),
+            ("editor", "Save Editor", "Graphical and raw", "editor"),
             ("sync", "Xbox Cloud Sync", "Download and upload", "cloud"),
-            ("nms", "NMS Toolkit", "NMSE hand-off and scans", "toolkit"),
+            ("nms", "Save Tools", "Inspect and diagnostics", "toolkit"),
             ("settlement", "Settlement Recovery", "Ownership repair", "settlement"),
         ]
         for key, label, sub, icon in nav_defs:
@@ -424,7 +438,7 @@ class App(tk.Tk):
         left = tk.Frame(hero, bg=PANEL)
         left.pack(side="left", fill="both", expand=True, padx=20, pady=16)
         tk.Label(left, text="COMMAND DASHBOARD", bg=PANEL, fg=FG, font=_font(20, True)).pack(anchor="w")
-        tk.Label(left, text="Back up Xbox saves, edit decoded JSON safely, hand off to NMSE, and repair stale settlement ownership.",
+        tk.Label(left, text="Back up Xbox saves, edit No Man's Sky saves in the built-in graphical editor, and repair stale settlement ownership. No separate editor is needed.",
                  bg=PANEL, fg=MUTED, font=_font(10), wraplength=760, justify="left").pack(anchor="w", pady=(4, 6))
         tk.Label(left, text=f"{APP_NAME}   \u2022   Version {APP_VERSION}   \u2022   {APP_PUBLISHER}   \u2022   {APP_COPYRIGHT}",
                  bg=PANEL, fg=GOLD, font=_font(9, True)).pack(anchor="w")
@@ -440,7 +454,7 @@ class App(tk.Tk):
             ("saves", "LOCAL SAVE PACKAGES", "\u2014", "Not scanned"),
             ("backups", "VERIFIED BACKUPS", "0", "SHA-256 checked"),
             ("cloud", "XBOX CLOUD SYNC", "EXPERIMENTAL", "Download / upload"),
-            ("nmse", "NMSE TOOLKIT", "NOT SET", "Executable path"),
+            ("editor", "BUILT-IN SAVE EDITOR", "READY", "No extra tools needed"),
             ("settlement", "SETTLEMENT RECOVERY", "NO SCAN", "Owner diagnostics"),
         ]
         self.card_values: dict[str, tk.Label] = {}
@@ -464,7 +478,7 @@ class App(tk.Tk):
         self._button(quick, "SCAN SAVES", self.refresh_saves, tone="success").pack(side="left", padx=(0, 6))
         self._button(quick, "BACK UP SELECTED SAVE", self._quick_backup, primary=True).pack(side="left", padx=6)
         self._button(quick, "INSPECT SETTLEMENTS", lambda: self._show_page("settlement")).pack(side="left", padx=6)
-        self._button(quick, "JSON EDITOR", lambda: self._show_page("editor")).pack(side="left", padx=6)
+        self._button(quick, "SAVE EDITOR", lambda: self._show_page("editor")).pack(side="left", padx=6)
         self._button(quick, "REFRESH DASHBOARD", self._refresh_dashboard, tone="ghost").pack(side="right")
 
         log_head = tk.Frame(page, bg=BG)
@@ -507,13 +521,12 @@ class App(tk.Tk):
             self.card_values["cloud"].configure(text="WINDOWS ONLY", fg=GOLD)
         else:
             self.card_values["cloud"].configure(text="EXPERIMENTAL", fg=GOLD)
-        nmse_path = self.settings.get("nmse_executable", "")
-        if nmse_path and Path(nmse_path).is_file():
-            self.card_values["nmse"].configure(text="CONFIGURED", fg=GREEN)
-            self.card_subs["nmse"].configure(text=Path(nmse_path).name)
+        if self.selected_file:
+            self.card_values["editor"].configure(text="FILE OPEN", fg=GREEN)
+            self.card_subs["editor"].configure(text=Path(self.selected_file).name)
         else:
-            self.card_values["nmse"].configure(text="NOT SET", fg=MUTED)
-            self.card_subs["nmse"].configure(text="Locate the NMSE executable")
+            self.card_values["editor"].configure(text="READY", fg=GREEN)
+            self.card_subs["editor"].configure(text="Graphical + raw JSON")
         if self.settlement_report:
             count = len(self.settlement_report.get("settlements", []))
             issues = len(self.settlement_report.get("diagnostics", []))
@@ -761,50 +774,57 @@ class App(tk.Tk):
         self._open_path(p)
 
     # ------------------------------------------------------------------ #
-    # Built-in JSON Editor
+    # Built-in Save Editor (graphical + raw JSON)
     # ------------------------------------------------------------------ #
     def _build_editor(self, page):
-        self._page_header(page, "BUILT-IN JSON EDITOR",
-                          "Syntax-aware formatting, validation, search and replace, tree and raw views, change highlighting, "
-                          "file comparison, and SHA-256 backed saves. Unknown fields are always kept.")
+        self._page_header(page, "SAVE EDITOR",
+                          "Full graphical No Man's Sky save editor with a raw JSON fallback. Opens Xbox cloud data files, "
+                          ".hg saves and JSON. No separate editor is needed. A backup is made before every write.")
         bar = tk.Frame(page, bg=BG)
         bar.pack(fill="x", pady=(0, 6))
-        self._button(bar, "OPEN JSON", self.open_json, primary=True).pack(side="left", padx=(0, 6))
-        self._button(bar, "SAVE VALIDATED", self.save_json_file, tone="success").pack(side="left", padx=4)
-        self._button(bar, "VALIDATE", self.validate_editor).pack(side="left", padx=4)
-        self._button(bar, "FORMAT", self.format_editor).pack(side="left", padx=4)
-        self._button(bar, "COMPACT", self.compact_editor).pack(side="left", padx=4)
-        self._button(bar, "UNDO", lambda: self._undo_redo("edit_undo")).pack(side="left", padx=4)
-        self._button(bar, "REDO", lambda: self._undo_redo("edit_redo")).pack(side="left", padx=4)
-        self._button(bar, "COMPARE WITH FILE\u2026", self.compare_editor_with_file).pack(side="left", padx=4)
-        self.tree_var = tk.BooleanVar(value=True)
-        tk.Checkbutton(bar, text="Tree view", variable=self.tree_var, command=self._toggle_tree,
-                       bg=BG, fg=FG, selectcolor=PANEL, activebackground=BG, activeforeground=FG,
-                       font=_font(9), highlightthickness=0).pack(side="right")
+        compact_btn = {"padx": 8, "pady": 7, "font_size": 8}
+        self._button(bar, "OPEN SAVE", self.open_save, primary=True, **compact_btn).pack(side="left", padx=(0, 4))
+        self._button(bar, "SAVE", self.save_json_file, tone="success", **compact_btn).pack(side="left", padx=3)
+        self._button(bar, "SAVE AS\u2026", lambda: self.save_json_file(as_new=True), **compact_btn).pack(side="left", padx=3)
+        self._button(bar, "RELOAD", self.reload_editor, **compact_btn).pack(side="left", padx=3)
+        self._button(bar, "VALIDATE", self.validate_editor, **compact_btn).pack(side="left", padx=3)
+        self._button(bar, "UNDO", lambda: self._undo_redo("edit_undo"), **compact_btn).pack(side="left", padx=3)
+        self._button(bar, "REDO", lambda: self._undo_redo("edit_redo"), **compact_btn).pack(side="left", padx=3)
+        self._button(bar, "COMPARE\u2026", self.compare_editor_with_file, **compact_btn).pack(side="left", padx=3)
+        self._button(bar, "RAW JSON", lambda: self._set_editor_mode("raw"), tone="ghost", **compact_btn).pack(side="right", padx=(3, 0))
+        self._button(bar, "GRAPHICAL", lambda: self._set_editor_mode("graphical"), tone="gold", **compact_btn).pack(side="right", padx=3)
 
-        find_bar = tk.Frame(page, bg=PANEL, highlightthickness=1, highlightbackground=LINE)
-        find_bar.pack(fill="x", pady=(0, 6))
-        tk.Label(find_bar, text="Find:", bg=PANEL, fg=MUTED, font=_font(9)).pack(side="left", padx=(10, 4), pady=6)
+        self.raw_tools = tk.Frame(page, bg=BG)
+        self._button(self.raw_tools, "FORMAT", self.format_editor, padx=10, pady=5, font_size=8).pack(side="left", padx=(0, 4))
+        self._button(self.raw_tools, "COMPACT", self.compact_editor, padx=10, pady=5, font_size=8).pack(side="left", padx=4)
+        self.tree_var = tk.BooleanVar(value=True)
+        tk.Checkbutton(self.raw_tools, text="Tree view", variable=self.tree_var, command=self._toggle_tree,
+                       bg=BG, fg=FG, selectcolor=PANEL, activebackground=BG, activeforeground=FG,
+                       font=_font(9), highlightthickness=0).pack(side="left", padx=10)
+        tk.Label(self.raw_tools, text="Raw JSON editing changes the save file directly. Unknown fields are preserved.",
+                 bg=BG, fg=FAINT, font=_font(8)).pack(side="left", padx=8)
+
+        self.find_bar = tk.Frame(page, bg=PANEL, highlightthickness=1, highlightbackground=LINE)
+        tk.Label(self.find_bar, text="Find:", bg=PANEL, fg=MUTED, font=_font(9)).pack(side="left", padx=(10, 4), pady=6)
         self.find_var = tk.StringVar()
         self.replace_var = tk.StringVar()
         self.regex_var = tk.BooleanVar(value=False)
         self.case_var = tk.BooleanVar(value=False)
-        self.find_entry = self._entry(find_bar, textvariable=self.find_var, width=24)
+        self.find_entry = self._entry(self.find_bar, textvariable=self.find_var, width=24)
         self.find_entry.pack(side="left", padx=4, pady=6)
-        tk.Label(find_bar, text="Replace:", bg=PANEL, fg=MUTED, font=_font(9)).pack(side="left", padx=(10, 4))
-        self._entry(find_bar, textvariable=self.replace_var, width=24).pack(side="left", padx=4, pady=6)
-        tk.Checkbutton(find_bar, text="Regex", variable=self.regex_var, bg=PANEL, fg=FG, selectcolor=PANEL2,
+        tk.Label(self.find_bar, text="Replace:", bg=PANEL, fg=MUTED, font=_font(9)).pack(side="left", padx=(10, 4))
+        self._entry(self.find_bar, textvariable=self.replace_var, width=24).pack(side="left", padx=4, pady=6)
+        tk.Checkbutton(self.find_bar, text="Regex", variable=self.regex_var, bg=PANEL, fg=FG, selectcolor=PANEL2,
                        activebackground=PANEL, activeforeground=FG, font=_font(9), highlightthickness=0).pack(side="left", padx=6)
-        tk.Checkbutton(find_bar, text="Match case", variable=self.case_var, bg=PANEL, fg=FG, selectcolor=PANEL2,
+        tk.Checkbutton(self.find_bar, text="Match case", variable=self.case_var, bg=PANEL, fg=FG, selectcolor=PANEL2,
                        activebackground=PANEL, activeforeground=FG, font=_font(9), highlightthickness=0).pack(side="left", padx=6)
-        self._button(find_bar, "FIND NEXT", self.find_next, tone="success", padx=10, pady=5, font_size=8).pack(side="left", padx=4)
-        self._button(find_bar, "REPLACE ALL", self.replace_all_editor, padx=10, pady=5, font_size=8).pack(side="left", padx=4)
-        self._button(find_bar, "RELOAD", self.reload_editor, tone="ghost", padx=10, pady=5, font_size=8).pack(side="right", padx=8)
+        self._button(self.find_bar, "FIND NEXT", self.find_next, tone="success", padx=10, pady=5, font_size=8).pack(side="left", padx=4)
+        self._button(self.find_bar, "REPLACE ALL", self.replace_all_editor, padx=10, pady=5, font_size=8).pack(side="left", padx=4)
 
         info = tk.Frame(page, bg=BG)
         info.pack(fill="x", pady=(0, 6))
         self.file_label = tk.StringVar(value="No file loaded")
-        self.editor_state = tk.StringVar(value="Open a decoded JSON file to begin.")
+        self.editor_state = tk.StringVar(value="Open a save file or JSON file to begin.")
         tk.Label(info, textvariable=self.file_label, bg=BG, fg=GOLD, font=_font(9, True), anchor="w").pack(side="left")
         self.editor_state_label = tk.Label(info, textvariable=self.editor_state, bg=BG, fg=MUTED, font=_font(9), anchor="e")
         self.editor_state_label.pack(side="right")
@@ -812,10 +832,15 @@ class App(tk.Tk):
         self.editor_body = tk.Frame(page, bg=BG)
         self.editor_body.pack(fill="both", expand=True)
         self.editor_body.grid_rowconfigure(0, weight=1)
-        self.editor_body.grid_columnconfigure(0, weight=1, minsize=250)
-        self.editor_body.grid_columnconfigure(1, weight=3, minsize=420)
+        self.editor_body.grid_columnconfigure(0, weight=1)
 
-        self.editor_tree_frame = tk.Frame(self.editor_body, bg=BG)
+        # ---------- Raw JSON panel ----------
+        self.raw_panel = tk.Frame(self.editor_body, bg=BG)
+        self.raw_panel.grid(row=0, column=0, sticky="nsew")
+        self.raw_panel.grid_rowconfigure(0, weight=1)
+        self.raw_panel.grid_columnconfigure(0, weight=1, minsize=250)
+        self.raw_panel.grid_columnconfigure(1, weight=3, minsize=420)
+        self.editor_tree_frame = tk.Frame(self.raw_panel, bg=BG)
         self.editor_tree_frame.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
         self.editor_tree_frame.grid_rowconfigure(1, weight=1)
         self.editor_tree_frame.grid_columnconfigure(0, weight=1)
@@ -835,7 +860,7 @@ class App(tk.Tk):
         tsb.pack(side="right", fill="y")
         self.json_tree.bind("<<TreeviewOpen>>", self._expand_tree_node)
 
-        self.editor_text_frame = tk.Frame(self.editor_body, bg=BG)
+        self.editor_text_frame = tk.Frame(self.raw_panel, bg=BG)
         self.editor_text_frame.grid(row=0, column=1, sticky="nsew")
         self.editor_text_frame.grid_rowconfigure(0, weight=1)
         self.editor_text_frame.grid_columnconfigure(0, weight=1)
@@ -861,6 +886,571 @@ class App(tk.Tk):
         self.json_text.bind("<Control-s>", lambda _e: (self.save_json_file(), "break")[1])
         self.json_text.bind("<Control-f>", lambda _e: (self.find_entry_focus(), "break")[1])
 
+        # ---------- Graphical save editor panel ----------
+        self.graphical_panel = tk.Frame(self.editor_body, bg=BG)
+        self.graphical_panel.grid(row=0, column=0, sticky="nsew")
+        self.graphical_panel.grid_rowconfigure(0, weight=1)
+        self.graphical_panel.grid_columnconfigure(0, weight=0, minsize=230)
+        self.graphical_panel.grid_columnconfigure(1, weight=1)
+        left = tk.Frame(self.graphical_panel, bg=BG, width=230)
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
+        left.grid_propagate(False)
+        tk.Label(left, text="SAVE SECTIONS", bg=BG, fg=FAINT, font=_font(8, True)).pack(anchor="w", pady=(0, 4))
+        self.section_list = tk.Listbox(left, bg=PANEL, fg=FG, selectbackground=GREEN_DARK, selectforeground=WHITE,
+                                       font=_font(10), relief="flat", highlightthickness=1,
+                                       highlightbackground=LINE, activestyle="none")
+        self.section_list.pack(fill="both", expand=True)
+        self.section_list.bind("<<ListboxSelect>>", self._on_section_select)
+
+        right = tk.Frame(self.graphical_panel, bg=BG)
+        right.grid(row=0, column=1, sticky="nsew")
+        right.grid_rowconfigure(1, weight=1)
+        right.grid_columnconfigure(0, weight=1)
+        self.graph_title = tk.StringVar(value="Open a save file to start.")
+        self.graph_subtitle = tk.StringVar(value="The graphical editor works on decoded No Man's Sky save data directly.")
+        tk.Label(right, textvariable=self.graph_title, bg=BG, fg=FG, font=_font(13, True), anchor="w").pack(fill="x")
+        tk.Label(right, textvariable=self.graph_subtitle, bg=BG, fg=MUTED, font=_font(9), anchor="w",
+                 justify="left", wraplength=900).pack(fill="x", pady=(0, 6))
+        self.graph_right = tk.Frame(right, bg=BG)
+        self.graph_right.pack(fill="both", expand=True)
+        self.graph_right.grid_rowconfigure(0, weight=1)
+        self.graph_right.grid_columnconfigure(0, weight=1)
+
+        self.graph_scroll_outer = tk.Frame(self.graph_right, bg=BG)
+        self.graph_scroll_outer.grid(row=0, column=0, sticky="nsew")
+        top_row = tk.Frame(self.graph_scroll_outer, bg=BG)
+        top_row.pack(fill="both", expand=True)
+        self._graph_canvas = tk.Canvas(top_row, bg=BG, highlightthickness=0)
+        gsb = ttk.Scrollbar(top_row, orient="vertical", command=self._graph_canvas.yview)
+        self.graph_form = tk.Frame(self._graph_canvas, bg=PANEL, highlightthickness=1, highlightbackground=LINE)
+        self._graph_window = self._graph_canvas.create_window((0, 0), window=self.graph_form, anchor="nw")
+        self._graph_canvas.configure(yscrollcommand=gsb.set)
+        self._graph_canvas.pack(side="left", fill="both", expand=True)
+        gsb.pack(side="right", fill="y")
+        self.graph_form.bind("<Configure>", self._on_graph_form_configure)
+        self._graph_canvas.bind("<Configure>", self._on_graph_canvas_configure)
+        bottom = tk.Frame(self.graph_scroll_outer, bg=BG)
+        bottom.pack(fill="x", pady=(6, 0))
+        self.graph_status = tk.StringVar(value="")
+        tk.Label(bottom, textvariable=self.graph_status, bg=BG, fg=MUTED, font=_font(9), anchor="w").pack(side="left")
+        self._button(bottom, "APPLY CHANGES", self._apply_graphical_form, tone="success", padx=12, pady=6,
+                     font_size=9).pack(side="right")
+
+        self.node_panel = tk.Frame(self.graph_right, bg=BG)
+        self.node_panel.grid(row=0, column=0, sticky="nsew")
+        search_row = tk.Frame(self.node_panel, bg=BG)
+        search_row.pack(fill="x", pady=(0, 4))
+        tk.Label(search_row, text="SEARCH ALL VALUES:", bg=BG, fg=FAINT, font=_font(8, True)).pack(side="left", padx=(0, 6))
+        self.node_search_var = tk.StringVar()
+        self.node_search_entry = self._entry(search_row, textvariable=self.node_search_var, width=36)
+        self.node_search_entry.pack(side="left")
+        ntree_frame = tk.Frame(self.node_panel, bg=BG)
+        ntree_frame.pack(fill="both", expand=True)
+        self.node_tree = ttk.Treeview(ntree_frame, columns=("value", "type"), show="tree headings",
+                                      selectmode="browse", height=12)
+        self.node_tree.heading("#0", text="Field (readable name [game key])")
+        self.node_tree.heading("value", text="Value")
+        self.node_tree.heading("type", text="Type")
+        self.node_tree.column("#0", width=330, minwidth=150, stretch=True)
+        self.node_tree.column("value", width=300, minwidth=100, stretch=True)
+        self.node_tree.column("type", width=70, minwidth=55, stretch=False, anchor="center")
+        nsb = ttk.Scrollbar(ntree_frame, orient="vertical", command=self.node_tree.yview)
+        self.node_tree.configure(yscrollcommand=nsb.set)
+        self.node_tree.pack(side="left", fill="both", expand=True)
+        nsb.pack(side="right", fill="y")
+        self.node_tree.bind("<<TreeviewSelect>>", self._on_node_select)
+
+        self.node_info = tk.StringVar(value="Select a field in the tree.")
+        tk.Label(self.node_panel, textvariable=self.node_info, bg=BG, fg=GOLD, font=_mono(9), anchor="w").pack(fill="x", pady=(4, 2))
+        node_edit = tk.Frame(self.node_panel, bg=PANEL, highlightthickness=1, highlightbackground=LINE)
+        node_edit.pack(fill="x", pady=(0, 4))
+        node_edit.grid_columnconfigure(1, weight=1)
+        tk.Label(node_edit, text="Key:", bg=PANEL, fg=MUTED, font=_font(9)).grid(row=0, column=0, sticky="w", padx=(10, 6), pady=(8, 2))
+        self.node_key_var = tk.StringVar()
+        self._entry(node_edit, textvariable=self.node_key_var, width=28).grid(row=0, column=1, sticky="w", padx=4, pady=(8, 2))
+        tk.Label(node_edit, text="Value:", bg=PANEL, fg=MUTED, font=_font(9)).grid(row=1, column=0, sticky="nw", padx=(10, 6), pady=2)
+        self.node_value_text = tk.Text(node_edit, height=3, bg="#0a0f0c", fg="#e2f0e6", insertbackground=GREEN,
+                                       selectbackground="#245137", selectforeground=WHITE, font=_mono(9), wrap="word",
+                                       relief="flat", highlightthickness=1, highlightbackground=LINE,
+                                       highlightcolor=GREEN, padx=6, pady=4)
+        self.node_value_text.grid(row=1, column=1, sticky="ew", padx=4, pady=2)
+        nbtns = tk.Frame(node_edit, bg=PANEL)
+        nbtns.grid(row=2, column=0, columnspan=2, sticky="w", padx=8, pady=(4, 8))
+        nb = {"padx": 9, "pady": 5, "font_size": 8}
+        self._button(nbtns, "APPLY VALUE", self._apply_node_value, tone="success", **nb).pack(side="left", padx=2)
+        self._button(nbtns, "RENAME KEY", self._rename_node, **nb).pack(side="left", padx=2)
+        self._button(nbtns, "ADD CHILD", self._add_node_child, **nb).pack(side="left", padx=2)
+        self._button(nbtns, "DELETE", self._delete_node, tone="danger", **nb).pack(side="left", padx=2)
+        self._button(nbtns, "OPEN IN RAW JSON", self._open_node_in_raw, tone="ghost", **nb).pack(side="left", padx=2)
+        self.node_search_var.trace_add("write", self._on_node_search_change)
+        self._node_ready = True
+        self._set_editor_mode("graphical")
+
+    def _on_graph_form_configure(self, _event=None):
+        try:
+            self._graph_canvas.configure(scrollregion=self._graph_canvas.bbox("all"))
+        except tk.TclError:
+            pass
+
+    def _on_graph_canvas_configure(self, event):
+        try:
+            self._graph_canvas.itemconfigure(self._graph_window, width=event.width)
+        except tk.TclError:
+            pass
+
+    def _file_label_text(self, path: Path | None = None) -> str:
+        path = path or self.selected_file
+        if not path:
+            return "Untitled (not saved)"
+        label = (self._save_meta or {}).get("label", "")
+        return f"{path}  \u2022  {label}" if label else str(path)
+
+    def _editor_root(self):
+        return save_edit.parse_document(self._editor_text())
+
+    def _clear_graph_form(self):
+        self._graph_fields = []
+        for child in self.graph_form.winfo_children():
+            child.destroy()
+
+    def _add_graph_note(self, text: str, color: str = MUTED):
+        tk.Label(self.graph_form, text=text, bg=PANEL, fg=color, font=_font(9), justify="left",
+                 wraplength=820, anchor="w").pack(fill="x", padx=14, pady=(10, 4))
+
+    def _add_graph_group(self, text: str):
+        tk.Label(self.graph_form, text=text, bg=PANEL, fg=GREEN, font=_font(9, True), anchor="w").pack(
+            fill="x", padx=14, pady=(10, 2))
+
+    def _add_graph_fields(self, specs: list[dict]):
+        if not specs:
+            self._add_graph_note("No editable scalar values were found in this section.")
+            return
+        for spec in specs:
+            row = tk.Frame(self.graph_form, bg=PANEL)
+            row.pack(fill="x", padx=12, pady=3)
+            row.grid_columnconfigure(1, weight=1)
+            tk.Label(row, text=spec["label"], bg=PANEL, fg=MUTED, font=_font(9), anchor="w").grid(
+                row=0, column=0, sticky="w", padx=(4, 10))
+            if spec["kind"] == "bool":
+                var = tk.BooleanVar(value=bool(spec["value"]))
+                tk.Checkbutton(row, text="true / false", variable=var, bg=PANEL, fg=FG, selectcolor=PANEL2,
+                               activebackground=PANEL, activeforeground=FG, font=_font(9),
+                               highlightthickness=0).grid(row=0, column=1, sticky="w")
+            else:
+                var = tk.StringVar(value=spec["display"])
+                self._entry(row, textvariable=var, width=48).grid(row=0, column=1, sticky="w")
+            self._graph_fields.append({"spec": spec, "var": var, "kind": spec["kind"]})
+        tk.Frame(self.graph_form, bg=PANEL, height=8).pack()
+
+    def _add_form_combo(self, label: str, values: list[str], current: int, command) -> ttk.Combobox:
+        row = tk.Frame(self.graph_form, bg=PANEL)
+        row.pack(fill="x", padx=12, pady=(10, 2))
+        tk.Label(row, text=label, bg=PANEL, fg=GOLD, font=_font(9, True)).pack(side="left", padx=(4, 8))
+        box = ttk.Combobox(row, state="readonly", width=52, font=_font(9))
+        box["values"] = values
+        if values:
+            box.current(max(0, min(current, len(values) - 1)))
+        box.pack(side="left", fill="x", expand=True)
+        box.bind("<<ComboboxSelected>>", command)
+        return box
+
+    def _set_editor_mode(self, mode: str):
+        mode = "graphical" if mode == "graphical" else "raw"
+        previous = self._editor_mode
+        self._editor_mode = mode
+        if mode == "graphical":
+            if previous != "graphical":
+                # Raw text edits are not part of the graphical undo stack.
+                self._graph_undo = []
+                self._graph_redo = []
+            self.graphical_panel.tkraise()
+            if self.raw_tools.winfo_manager():
+                self.raw_tools.pack_forget()
+            if self.find_bar.winfo_manager():
+                self.find_bar.pack_forget()
+            self._refresh_graph_view(preserve_section=True)
+        else:
+            if previous != "raw":
+                # Start a clean raw undo history after graphical changes.
+                self.json_text.edit_reset()
+            self.raw_panel.tkraise()
+            if not self.raw_tools.winfo_manager():
+                self.raw_tools.pack(fill="x", pady=(0, 6), before=self.editor_body)
+            if not self.find_bar.winfo_manager():
+                self.find_bar.pack(fill="x", pady=(0, 6), before=self.editor_body)
+            if self.tree_var.get():
+                self._refresh_json_tree()
+
+    def _refresh_graph_view(self, preserve_section: bool = True):
+        if not hasattr(self, "section_list"):
+            return
+        self._clear_graph_form()
+        text = self._editor_text()
+        if not text.strip():
+            self._graph_sections = []
+            self.section_list.delete(0, "end")
+            self.graph_title.set("No save loaded")
+            self.graph_subtitle.set("Click OPEN SAVE and choose a No Man's Sky save (.hg, Xbox data file) or a JSON file.")
+            self._add_graph_note("The built-in graphical editor reads the save directly. No other editor is needed.")
+            return
+        try:
+            root = save_edit.parse_document(text)
+        except JsonValidationError as exc:
+            self._graph_sections = []
+            self.section_list.delete(0, "end")
+            self.graph_title.set("Fix the JSON to use the graphical editor")
+            self.graph_subtitle.set(str(exc))
+            self._add_graph_note("Switch to RAW JSON, fix the error, then return to GRAPHICAL.", "#ff7d86")
+            return
+        sections = save_edit.events_sections(root, save_edit.default_key_map())
+        self._graph_sections = sections
+        self.section_list.delete(0, "end")
+        for section in sections:
+            self.section_list.insert("end", section["title"])
+        ids = [s["id"] for s in sections]
+        if not preserve_section or self._graph_section_id not in ids:
+            self._graph_section_id = "overview" if "overview" in ids else (ids[0] if ids else "")
+        if self._graph_section_id in ids:
+            index = ids.index(self._graph_section_id)
+            self.section_list.selection_clear(0, "end")
+            self.section_list.selection_set(index)
+            self.section_list.see(index)
+        self._show_graph_section()
+
+    def _on_section_select(self, _event=None):
+        sel = self.section_list.curselection()
+        if not sel or sel[0] >= len(self._graph_sections):
+            return
+        self._graph_section_id = self._graph_sections[sel[0]]["id"]
+        self._graph_record_index = 0
+        self._graph_inventory_index = 0
+        self._graph_slot_index = 0
+        self._show_graph_section()
+
+    def _show_graph_section(self):
+        section = next((s for s in self._graph_sections if s["id"] == self._graph_section_id), None)
+        if section is None:
+            return
+        self.graph_title.set(section["title"])
+        self.graph_subtitle.set(section["subtitle"])
+        self.graph_status.set("Edits are written only when you click APPLY CHANGES.")
+        if section["id"] == "all":
+            self.node_panel.tkraise()
+            self._refresh_node_tree()
+            return
+        self.graph_scroll_outer.tkraise()
+        self._clear_graph_form()
+        try:
+            root = self._editor_root()
+        except JsonValidationError as exc:
+            self._add_graph_note("The JSON is not valid: " + str(exc), "#ff7d86")
+            return
+        mapping = save_edit.default_key_map()
+        section_id = section["id"]
+        if section_id == "overview":
+            self._add_graph_note("File and save details. Edit a value, then click APPLY CHANGES.")
+            self._add_graph_fields(save_edit.overview_fields(root, mapping))
+            return
+        if section_id == "player":
+            specs = save_edit.player_fields(root, mapping)
+            if not specs:
+                self._add_graph_note("No readable PlayerStateData object was found. Use All values or RAW JSON to edit this save.")
+                return
+            self._add_graph_note("Currencies, health, shield, energy and the other player values found in the active save.")
+            self._add_graph_fields(specs)
+            return
+        if section_id == "inventories":
+            inventories = section.get("inventories", [])
+            if not inventories:
+                self._add_graph_note("No inventory with readable Slots was found. Use All values or RAW JSON to edit this save.")
+                return
+            self._graph_inventory_index = max(0, min(self._graph_inventory_index, len(inventories) - 1))
+            inv = inventories[self._graph_inventory_index]
+            self._graph_inventory_box = self._add_form_combo(
+                "Inventory:", [item["title"] for item in inventories], self._graph_inventory_index,
+                self._on_inventory_change)
+            slots = inv.get("slots", [])
+            if slots:
+                self._graph_slot_index = max(0, min(self._graph_slot_index, len(slots) - 1))
+                labels = [save_edit.slot_label(mapping, slot, i) for i, slot in enumerate(slots)]
+                self._graph_slot_box = self._add_form_combo(
+                    "Slot:", labels, self._graph_slot_index, self._on_slot_change)
+                self._add_graph_fields(save_edit.inventory_fields(inv, self._graph_slot_index, mapping))
+            else:
+                self._add_graph_note("This inventory has no item slots.")
+                self._add_graph_fields(save_edit.inventory_fields(inv, -1, mapping))
+            return
+        record_section = section.get("records")
+        if record_section is not None:
+            records = record_section.get("records", [])
+            if not records:
+                self._add_graph_note("No records were found for this section.")
+                return
+            self._graph_record_index = max(0, min(self._graph_record_index, len(records) - 1))
+            self._graph_record_box = self._add_form_combo(
+                "Record:", [item["label"] for item in records], self._graph_record_index,
+                self._on_record_change)
+            record = records[self._graph_record_index]
+            value = record["value"]
+            if not isinstance(value, dict):
+                self._add_graph_note("This record is not an object. Use All values or RAW JSON to edit it.")
+                return
+            if not value:
+                self._add_graph_note("This is an empty slot. Choose another record, or use All values to edit its fields.")
+                return
+            self._add_graph_note("Edit the fields of the selected record. Object and array fields are available in All values.")
+            specs = save_edit.flatten_scalars(value, mapping, base_pointer=record["pointer"],
+                                              max_depth=2, max_fields=120)
+            self._add_graph_fields(specs)
+            return
+        self._add_graph_note("This section is not available for this save.")
+
+    def _on_record_change(self, _event=None):
+        if hasattr(self, "_graph_record_box") and self._graph_record_box.current() >= 0:
+            self._graph_record_index = self._graph_record_box.current()
+            self._show_graph_section()
+
+    def _on_inventory_change(self, _event=None):
+        if hasattr(self, "_graph_inventory_box") and self._graph_inventory_box.current() >= 0:
+            self._graph_inventory_index = self._graph_inventory_box.current()
+            self._graph_slot_index = 0
+            self._show_graph_section()
+
+    def _on_slot_change(self, _event=None):
+        if hasattr(self, "_graph_slot_box") and self._graph_slot_box.current() >= 0:
+            self._graph_slot_index = self._graph_slot_box.current()
+            self._show_graph_section()
+
+    def _apply_graphical_form(self):
+        if not self._graph_fields:
+            messagebox.showinfo("Save Editor", "There are no editable fields in this section.", parent=self)
+            return
+        try:
+            root = self._editor_root()
+        except JsonValidationError as exc:
+            messagebox.showerror("Cannot apply changes", f"The JSON is not valid:\n\n{exc}", parent=self)
+            return
+        specs = [item["spec"] for item in self._graph_fields]
+        values = [bool(item["var"].get()) if item["kind"] == "bool" else item["var"].get()
+                  for item in self._graph_fields]
+        try:
+            root, changes = save_edit.apply_field_specs(root, specs, values)
+        except save_edit.FieldEditError as exc:
+            messagebox.showerror("Change rejected", str(exc), parent=self)
+            return
+        if not changes:
+            messagebox.showinfo("No changes", "No value in this form changed.", parent=self)
+            return
+        self._commit_graphical_document(root, f"Applied {len(changes)} graphical change(s). Unsaved.")
+
+    def _commit_graphical_document(self, root, message: str, node_pointer: str | None = None):
+        self._graph_undo.append(self._editor_text())
+        self._graph_undo = self._graph_undo[-50:]
+        self._graph_redo.clear()
+        text = save_edit.dump_document(root, indent=2) + "\n"
+        self._replace_editor_text(text)
+        if message:
+            self.log(message, "ok")
+        if self._editor_mode == "graphical":
+            if node_pointer is not None:
+                self._node_pointer = node_pointer
+            self._refresh_graph_view(preserve_section=True)
+
+    def _graphical_undo_redo(self, undo: bool):
+        source = self._graph_undo if undo else self._graph_redo
+        target = self._graph_redo if undo else self._graph_undo
+        if not source:
+            self.graph_status.set("Nothing to undo." if undo else "Nothing to redo.")
+            return
+        target.append(self._editor_text())
+        text = source.pop()
+        self._replace_editor_text(text)
+        if self._editor_mode == "graphical":
+            self._refresh_graph_view(preserve_section=True)
+        self.log("Graphical undo." if undo else "Graphical redo.", "ok")
+
+    # ---------- All values (full JSON tree) ----------
+    def _on_node_search_change(self, *_args):
+        if not getattr(self, "_node_ready", False):
+            return
+        if self._editor_mode == "graphical" and self._graph_section_id == "all":
+            self._refresh_node_tree()
+
+    def _refresh_node_tree(self):
+        if not hasattr(self, "node_tree"):
+            return
+        children = self.node_tree.get_children()
+        if children:
+            self.node_tree.delete(*children)
+        self._node_rows = {}
+        try:
+            root = self._editor_root()
+        except JsonValidationError as exc:
+            self.node_info.set("Fix the JSON in RAW JSON first: " + str(exc))
+            return
+        mapping = save_edit.default_key_map()
+        rows, truncated = save_edit.iter_nodes(root, mapping, max_nodes=6000)
+        needle = self.node_search_var.get().strip().casefold()
+        if needle:
+            shown = [r for r in rows if needle in r["label"].casefold() or needle in r["key"].casefold()
+                     or needle in r["pointer"].casefold() or needle in r["preview"].casefold()
+                     or needle in r["type"].casefold()]
+        else:
+            shown = rows
+        for row in shown:
+            pointer = row["pointer"]
+            iid = "$" if pointer == "" else pointer
+            self._node_rows[pointer] = row
+            if needle or row["parent"] is None:
+                parent = ""
+            else:
+                parent = "$" if row["parent"] == "" else row["parent"]
+            text = row["key"] if row["label"] == row["key"] else f"{row['label']}  [{row['key']}]"
+            try:
+                self.node_tree.insert(parent, "end", iid=iid, text=text,
+                                      values=(row["preview"], row["type"]),
+                                      open=(not needle and row["depth"] < 2))
+            except tk.TclError:
+                continue
+        if truncated and not needle:
+            try:
+                self.node_tree.insert("", "end", iid="__truncated__", text="... tree limited to 6000 fields ...",
+                                      values=("use Search all values or RAW JSON", "note"))
+            except tk.TclError:
+                pass
+        self.node_info.set(f"{len(shown)} field(s) shown. Select a field to edit its value.")
+        target = "$" if self._node_pointer == "" and not needle else self._node_pointer
+        if target in self._node_rows and self.node_tree.exists("$" if target == "" else target):
+            iid = "$" if target == "" else target
+            self.node_tree.selection_set(iid)
+            self.node_tree.see(iid)
+            self._load_node_editor(target)
+        else:
+            self._node_pointer = ""
+            self.node_key_var.set("")
+            self.node_value_text.configure(state="normal")
+            self.node_value_text.delete("1.0", "end")
+
+    def _on_node_select(self, _event=None):
+        sel = self.node_tree.selection()
+        if not sel or sel[0] == "__truncated__":
+            return
+        pointer = "" if sel[0] == "$" else sel[0]
+        self._load_node_editor(pointer)
+
+    def _load_node_editor(self, pointer: str):
+        row = self._node_rows.get(pointer)
+        if row is None:
+            return
+        self._node_pointer = pointer
+        info = f"Path: {pointer or '/'}   \u2022   Type: {row['type']}"
+        self.node_key_var.set("" if row["parent"] is None else row["key"])
+        self.node_value_text.configure(state="normal")
+        self.node_value_text.delete("1.0", "end")
+        if row["type"] in ("object", "array"):
+            self.node_value_text.insert("1.0", row["preview"])
+            self.node_value_text.configure(state="disabled")
+            info += "   \u2022   Use ADD CHILD; edit the contents in RAW JSON."
+        else:
+            self.node_value_text.insert("1.0", save_edit.node_editor_text(row["value"]))
+        self.node_info.set(info)
+
+    def _apply_node_value(self):
+        if self._node_pointer not in self._node_rows:
+            messagebox.showinfo("All values", "Select a field in the tree first.", parent=self)
+            return
+        row = self._node_rows[self._node_pointer]
+        if row["type"] in ("object", "array"):
+            messagebox.showinfo("All values", "This field is an object or array. Use ADD CHILD to add an item, or RAW JSON to edit its contents.", parent=self)
+            return
+        pointer = self._node_pointer
+        text = self.node_value_text.get("1.0", "end-1c")
+        try:
+            root = self._editor_root()
+            root, _value = save_edit.set_node_value(root, pointer, text)
+        except (save_edit.FieldEditError, JsonValidationError) as exc:
+            messagebox.showerror("Change rejected", str(exc), parent=self)
+            return
+        self._commit_graphical_document(root, f"Updated field: {pointer or '/'}. Unsaved.", node_pointer=pointer)
+
+    def _rename_node(self):
+        if self._node_pointer not in self._node_rows:
+            messagebox.showinfo("All values", "Select a field in the tree first.", parent=self)
+            return
+        pointer = self._node_pointer
+        new_key = self.node_key_var.get().strip()
+        try:
+            root = self._editor_root()
+            root, new_pointer = save_edit.rename_node_key(root, pointer, new_key)
+        except (save_edit.FieldEditError, JsonValidationError) as exc:
+            messagebox.showerror("Rename rejected", str(exc), parent=self)
+            return
+        if new_pointer == pointer:
+            return
+        self._commit_graphical_document(root, f"Renamed key to {new_key}. Unsaved.", node_pointer=new_pointer)
+
+    def _add_node_child(self):
+        if self._node_pointer not in self._node_rows:
+            messagebox.showinfo("All values", "Select a field in the tree first.", parent=self)
+            return
+        pointer = self._node_pointer
+        row = self._node_rows[pointer]
+        if row["type"] not in ("object", "array"):
+            messagebox.showinfo("All values", "Select an object or an array to add a child to it.", parent=self)
+            return
+        key = ""
+        if row["type"] == "object":
+            key = simpledialog.askstring("Add child", "New field key:", parent=self)
+            if key is None:
+                return
+        value_text = simpledialog.askstring(
+            "Add child", "New value as JSON (examples: 123, \"text\", true, null, [1, 2], {\"a\": 1}):",
+            initialvalue="null", parent=self)
+        if value_text is None:
+            return
+        try:
+            root = self._editor_root()
+            root, new_pointer = save_edit.add_child_node(root, pointer, key, value_text)
+        except (save_edit.FieldEditError, JsonValidationError) as exc:
+            messagebox.showerror("Add child rejected", str(exc), parent=self)
+            return
+        self._commit_graphical_document(root, f"Added field: {new_pointer}. Unsaved.", node_pointer=new_pointer)
+
+    def _delete_node(self):
+        if self._node_pointer not in self._node_rows:
+            messagebox.showinfo("All values", "Select a field in the tree first.", parent=self)
+            return
+        pointer = self._node_pointer
+        if pointer == "":
+            messagebox.showerror("Delete rejected", "The document root cannot be deleted.", parent=self)
+            return
+        if not messagebox.askyesno("Delete field",
+                                   f"Delete this field from the save data?\n\n{pointer}\n\n"
+                                   "You can use UNDO before saving.", parent=self, icon="warning"):
+            return
+        parent_pointer = pointer.rsplit("/", 1)[0]
+        try:
+            root = self._editor_root()
+            root = save_edit.delete_node(root, pointer)
+        except (save_edit.FieldEditError, JsonValidationError) as exc:
+            messagebox.showerror("Delete rejected", str(exc), parent=self)
+            return
+        self._commit_graphical_document(root, f"Deleted field: {pointer}. Unsaved.", node_pointer=parent_pointer)
+
+    def _open_node_in_raw(self):
+        token = ""
+        if self._node_pointer:
+            try:
+                parts = save_edit.split_pointer(self._node_pointer)
+                token = parts[-1] if parts else ""
+            except save_edit.FieldEditError:
+                token = ""
+        self._set_editor_mode("raw")
+        if token:
+            self.find_var.set(token)
+            self.find_entry_focus()
+            self.find_next()
+
     def find_entry_focus(self):
         if hasattr(self, "find_entry"):
             self.find_entry.focus_set()
@@ -870,11 +1460,11 @@ class App(tk.Tk):
     def _toggle_tree(self):
         if self.tree_var.get():
             self.editor_tree_frame.grid()
-            self.editor_body.grid_columnconfigure(0, weight=1, minsize=250)
+            self.raw_panel.grid_columnconfigure(0, weight=1, minsize=250)
             self._refresh_json_tree()
         else:
             self.editor_tree_frame.grid_remove()
-            self.editor_body.grid_columnconfigure(0, weight=0, minsize=0)
+            self.raw_panel.grid_columnconfigure(0, weight=0, minsize=0)
 
     def _expand_tree_node(self, _event=None):
         # Rows are built up front; expanding just keeps the native control behaviour.
@@ -919,7 +1509,9 @@ class App(tk.Tk):
             self._refresh_json_tree()
 
     def _refresh_json_tree(self):
-        self.json_tree.delete(*self.json_tree.get_children())
+        children = self.json_tree.get_children()
+        if children:
+            self.json_tree.delete(*children)
         text = self._editor_text()
         if not text.strip():
             return
@@ -939,87 +1531,140 @@ class App(tk.Tk):
             self.json_tree.insert("", "end", iid="__truncated__", text="\u2026 tree display limited to 4000 rows \u2026",
                                   values=("use the raw JSON view or Compare", "note"))
 
-    def _load_editor_text(self, text: str, path: Path | None):
+    def _load_editor_text(self, text: str, path: Path | None, meta: dict | None = None):
         self.json_text.delete("1.0", "end")
         self.json_text.insert("1.0", text)
         self.json_text.edit_reset()
         self.current_baseline = text
         self.selected_file = path
-        self.file_label.set(str(path) if path else "Untitled (not saved)")
+        if meta:
+            self._save_meta = dict(meta)
+        else:
+            self._save_meta = save_codec.guess_meta(path or "untitled.json", text)
+        self.file_label.set(self._file_label_text(path))
         self._editor_find_matches = []
         self._editor_find_pos = -1
+        self._graph_undo = []
+        self._graph_redo = []
+        self._node_pointer = ""
         self.json_text.see("1.0")
         self._update_editor_state(refresh_tree=True)
+        if self._editor_mode == "graphical":
+            self._refresh_graph_view(preserve_section=False)
 
-    def open_json(self):
-        f = filedialog.askopenfilename(parent=self, title="Open decoded JSON save file",
-                                       initialdir=self.settings.get("last_json_dir", self.settings["backup_dir"]),
-                                       filetypes=[("JSON files", "*.json"), ("All files", "*.*")])
+    def _discard_if_dirty(self) -> bool:
+        if not self._editor_dirty:
+            return True
+        return messagebox.askyesno("Discard changes?",
+                                   "The save editor has unsaved changes. Discard them and continue?", parent=self)
+
+    def open_save(self):
+        f = filedialog.askopenfilename(
+            parent=self, title="Open a save file, downloaded data file or JSON",
+            initialdir=self.settings.get("last_json_dir", self.settings["backup_dir"]),
+            filetypes=[("Save and JSON files", "*.hg *.json *.dat *.sav data"), ("All files", "*.*")])
         if not f:
             return
-        if self._editor_dirty and not messagebox.askyesno("Discard changes?",
-                                                          "The editor has unsaved changes. Discard them and open another file?",
-                                                          parent=self):
+        if not self._discard_if_dirty():
             return
+        self._open_save_path(Path(f))
+
+    def open_json(self):
+        """Backward-compatible name for :meth:`open_save`."""
+        self.open_save()
+
+    def _open_save_path(self, path: Path):
         try:
-            raw_text = Path(f).read_text(encoding="utf-8-sig")
-            parse_json_text(raw_text)
-        except (OSError, UnicodeError, JsonValidationError) as exc:
-            messagebox.showerror("Cannot open JSON", f"{f}\n\n{exc}", parent=self)
-            return
-        try:
-            formatted = format_json_text(raw_text)
-        except JsonValidationError as exc:
-            messagebox.showerror("Cannot open JSON", str(exc), parent=self)
-            return
-        self.settings["last_json_dir"] = str(Path(f).parent)
+            info = save_edit.read_save_file(path)
+            pretty = save_edit.format_document(info["text"])
+        except (JsonValidationError, save_codec.SaveFormatError, OSError) as exc:
+            messagebox.showerror("Cannot open save", f"{path}\n\n{exc}", parent=self)
+            return False
+        meta = dict(info["meta"])
+        meta["source_path"] = str(path)
+        self.settings["last_json_dir"] = str(path.parent)
         save_settings(self.settings)
-        self._load_editor_text(formatted, Path(f))
-        self.log(f"Loaded JSON: {f}", "ok")
+        self._graph_section_id = "overview"
+        self._graph_record_index = 0
+        self._graph_inventory_index = 0
+        self._graph_slot_index = 0
+        self._load_editor_text(pretty, path, meta=meta)
+        self.log(f"Opened {path.name}: {info['label']}, {info['size']} byte(s), valid JSON.", "ok")
+        self._refresh_dashboard()
+        return True
 
     def reload_editor(self):
         if not self.selected_file:
             return
         if self._editor_dirty and not messagebox.askyesno("Reload file?", "Discard unsaved changes and reload from disk?", parent=self):
             return
-        try:
-            text = format_json_text(Path(self.selected_file).read_text(encoding="utf-8-sig"))
-        except Exception as exc:
-            messagebox.showerror("Reload failed", str(exc), parent=self)
-            return
-        self._load_editor_text(text, self.selected_file)
-        self.log(f"Reloaded: {self.selected_file}")
+        section = self._graph_section_id
+        if self._open_save_path(self.selected_file):
+            self._graph_section_id = section
+            if self._editor_mode == "graphical":
+                self._refresh_graph_view(preserve_section=True)
+            self.log(f"Reloaded: {self.selected_file}")
 
-    def save_json_file(self):
-        if not self.selected_file:
-            f = filedialog.asksaveasfilename(parent=self, title="Save validated JSON as",
-                                             defaultextension=".json", filetypes=[("JSON files", "*.json")])
+    def save_json_file(self, as_new: bool = False):
+        target = self.selected_file
+        meta = dict(self._save_meta) if self._save_meta else None
+        if as_new or target is None:
+            initial = (target.name if target else "save") if as_new else "save.json"
+            f = filedialog.asksaveasfilename(
+                parent=self, title="Save the edited save as", initialfile=initial,
+                initialdir=str(target.parent) if target else self.settings.get("last_json_dir", self.settings["backup_dir"]),
+                defaultextension=".hg" if target and target.suffix.lower() == ".hg" else ".json",
+                filetypes=[("Save and JSON files", "*.hg *.json *.dat *.sav data"), ("JSON files", "*.json"), ("All files", "*.*")])
             if not f:
                 return
-            self.selected_file = Path(f)
-            self.file_label.set(str(f))
+            target = Path(f)
+            if self.selected_file is None or target != self.selected_file:
+                meta = None
+                if target.exists() and target.is_file() and target.suffix.lower() != ".json":
+                    try:
+                        existing = save_codec.decode_file(target)
+                        meta = {key: existing[key] for key in ("format", "encoding", "had_nul", "label")}
+                    except (save_codec.SaveFormatError, OSError):
+                        meta = None
+                if meta is None:
+                    meta = save_codec.guess_meta(target, self._editor_text())
+        if not as_new and target == self.selected_file and not self._editor_dirty and target.exists():
+            messagebox.showinfo("No changes", "The save has no changes to write.", parent=self)
+            return
+        if meta is None:
+            meta = save_codec.guess_meta(target, self._editor_text())
         text = self._editor_text()
         backup_root = Path(self.settings["backup_dir"]) / "editor-backups"
         try:
-            result = safe_save_json_text(self.selected_file, text, backup_root=backup_root)
-        except (JsonValidationError, OSError) as exc:
-            messagebox.showerror("Save rejected", f"JSON was not saved:\n\n{exc}", parent=self)
+            result = save_edit.save_text_file(target, text, meta, backup_root=backup_root)
+        except (JsonValidationError, save_codec.SaveFormatError, OSError) as exc:
+            messagebox.showerror("Save rejected", f"Nothing was saved:\n\n{exc}", parent=self)
             self._update_editor_state()
             return
-        # Show the exact saved (validated, formatted) text so the baseline is honest.
+        if result.get("unchanged"):
+            messagebox.showinfo("No changes", "The save data is the same as the file on disk. Nothing was written.", parent=self)
+            return
         try:
-            saved_text = format_json_text(self.selected_file.read_text(encoding="utf-8-sig"))
-        except Exception:
-            saved_text = text
+            saved_text = save_edit.format_document(result["text"])
+        except JsonValidationError:
+            saved_text = result["text"]
+        self.selected_file = target
+        self._save_meta = dict(result["meta"])
+        self.file_label.set(self._file_label_text(target))
         self.json_text.delete("1.0", "end")
         self.json_text.insert("1.0", saved_text)
         self.json_text.edit_reset()
         self.current_baseline = saved_text
         self._editor_dirty = False
         self._update_editor_state(refresh_tree=True)
+        if self._editor_mode == "graphical":
+            self._refresh_graph_view(preserve_section=True)
         backup_text = str(result["backup"]) if result.get("backup") else "none (new file)"
-        self.log(f"Saved valid JSON: {self.selected_file} ({result['bytes']} bytes). Pre-edit backup: {backup_text}", "ok")
-        messagebox.showinfo("Saved", f"JSON validated and saved.\n\n{self.selected_file}\n\nPre-edit backup:\n{backup_text}", parent=self)
+        label = result["meta"].get("label") or meta.get("label") or "save"
+        self.log(f"Saved {target} ({result['bytes']} bytes, {label}). Pre-edit backup: {backup_text}", "ok")
+        self._refresh_dashboard()
+        messagebox.showinfo("Saved", f"Save validated and written in its original format.\n\n{target}\n\n"
+                            f"Format: {label}\nSize: {result['bytes']} byte(s)\n\nPre-edit backup:\n{backup_text}", parent=self)
 
     def validate_editor(self):
         ok, message, line, column = validate_json_text(self._editor_text())
@@ -1046,7 +1691,7 @@ class App(tk.Tk):
 
     def format_editor(self):
         try:
-            self._replace_editor_text(format_json_text(self._editor_text()))
+            self._replace_editor_text(save_edit.format_document(self._editor_text()))
         except JsonValidationError as exc:
             messagebox.showerror("Cannot format", f"Fix the JSON first:\n\n{exc}", parent=self)
             return
@@ -1054,13 +1699,16 @@ class App(tk.Tk):
 
     def compact_editor(self):
         try:
-            self._replace_editor_text(compact_json_text(self._editor_text()))
+            self._replace_editor_text(save_edit.compact_document_text(self._editor_text()))
         except JsonValidationError as exc:
             messagebox.showerror("Cannot compact", f"Fix the JSON first:\n\n{exc}", parent=self)
             return
         self.log("Compacted JSON to a single line.", "ok")
 
     def _undo_redo(self, action):
+        if self._editor_mode == "graphical":
+            self._graphical_undo_redo(action == "edit_undo")
+            return
         try:
             getattr(self.json_text, action)()
         except tk.TclError:
@@ -1118,14 +1766,18 @@ class App(tk.Tk):
         messagebox.showinfo("Replace", f"Replaced {count} match(es). Review the highlighted changes, then save.", parent=self)
 
     def compare_editor_with_file(self):
-        other_path = filedialog.askopenfilename(parent=self, title="Compare the editor with another JSON file",
-                                                initialdir=self.settings.get("last_json_dir", self.settings["backup_dir"]),
-                                                filetypes=[("JSON files", "*.json"), ("All files", "*.*")])
+        other_path = filedialog.askopenfilename(
+            parent=self, title="Compare the editor with another save or JSON file",
+            initialdir=self.settings.get("last_json_dir", self.settings["backup_dir"]),
+            filetypes=[("Save and JSON files", "*.hg *.json *.dat *.sav data"), ("All files", "*.*")])
         if not other_path:
             return
         try:
-            other_text = Path(other_path).read_text(encoding="utf-8-sig")
-        except (OSError, UnicodeError) as exc:
+            try:
+                other_text = Path(other_path).read_text(encoding="utf-8-sig")
+            except UnicodeError:
+                other_text = save_edit.read_save_file(Path(other_path))["text"]
+        except (OSError, UnicodeError, JsonValidationError, save_codec.SaveFormatError) as exc:
             messagebox.showerror("Cannot read file", str(exc), parent=self)
             return
         result = compare_texts(self._editor_text(), other_text)
@@ -1138,7 +1790,7 @@ class App(tk.Tk):
     # ------------------------------------------------------------------ #
     def _build_sync(self, page):
         self._page_header(page, "XBOX CLOUD SYNC",
-                          "Xbox account detection, cloud save discovery, download, NMSE hand-off, conflict-checked upload and restore.")
+                          "Xbox account detection, cloud save discovery, download, built-in Save Editor hand-off, conflict-checked upload and restore.")
         warn = tk.Frame(page, bg=GOLD_DARK, highlightthickness=1, highlightbackground=GOLD)
         warn.pack(fill="x", pady=(0, 10))
         tk.Label(warn, text="EXPERIMENTAL \u2022 Use a test account and keep independent backups.",
@@ -1162,12 +1814,11 @@ class App(tk.Tk):
         flow = tk.Frame(page, bg=BG)
         flow.pack(fill="x", pady=(4, 6))
         self._button(flow, "1. DOWNLOAD", self.download_cloud, primary=True, padx=16, pady=10).pack(side="left", padx=(0, 6))
-        self._button(flow, "2. EXPORT TO NMSE", lambda: self.nmse_action("export"), padx=14, pady=10).pack(side="left", padx=6)
-        self._button(flow, "3. IMPORT FROM NMSE", lambda: self.nmse_action("import"), padx=14, pady=10).pack(side="left", padx=6)
-        self._button(flow, "4. UPLOAD", lambda: self.upload_cloud("edited"), tone="danger", padx=14, pady=10).pack(side="left", padx=6)
+        self._button(flow, "2. OPEN IN SAVE EDITOR", self.editor_open_download, tone="success", padx=14, pady=10).pack(side="left", padx=6)
+        self._button(flow, "3. UPLOAD", lambda: self.upload_cloud("edited"), tone="danger", padx=14, pady=10).pack(side="left", padx=6)
         self._button(flow, "RESTORE ORIGINALS", lambda: self.upload_cloud("restore"), padx=14, pady=10).pack(side="left", padx=6)
-        tk.Label(page, text="Close the game and let it finish syncing first. NMSE buttons are for No Man's Sky; for other games edit "
-                            "files in the download's editable folder. Upload is refused when the cloud save changed since download.",
+        tk.Label(page, text="Close the game and let it finish syncing first. Open a downloaded save in the built-in Save Editor, "
+                            "edit and save it, then upload. Upload is refused when the cloud save changed since download.",
                  bg=BG, fg=MUTED, font=_font(9), wraplength=1000, justify="left").pack(anchor="w", pady=(0, 8))
 
         notes = tk.Frame(page, bg=PANEL, highlightthickness=1, highlightbackground=LINE)
@@ -1340,7 +1991,7 @@ class App(tk.Tk):
                 self.log(f"Verified cloud download: {folder} ({count} containers)", "ok")
                 messagebox.showinfo("Download complete",
                                     f"Downloaded {count} cloud container(s).\n\n{folder}\n\n"
-                                    "Use Export to NMSE for No Man's Sky, or edit files in the download's editable folder.", parent=self)
+                                    "Click 2. OPEN IN SAVE EDITOR to edit the download, or edit files in its editable folder.", parent=self)
             else:
                 self.log("Download cancelled.", "warn")
 
@@ -1392,61 +2043,64 @@ class App(tk.Tk):
         self._run_task(work, done, f"{label}\u2026")
 
     # ------------------------------------------------------------------ #
-    # NMSE hand-off (used by Cloud Sync and NMS Toolkit)
+    # Built-in editor hand-off and save tools
     # ------------------------------------------------------------------ #
     def _pick_download_folder(self, title="Choose a download folder"):
         initial = Path(self.settings["backup_dir"]) / "xbox-cloud" / "downloads"
         return filedialog.askdirectory(parent=self, title=title, initialdir=initial)
 
-    def nmse_action(self, action, folder=None):
-        from .nms_cloud import nmse
-        folder = folder or self._pick_download_folder()
+    def editor_open_download(self):
+        """Open one editable save file from a cloud download in the built-in editor."""
+        folder = self._pick_download_folder("Choose a cloud download folder")
         if not folder:
             return
         try:
-            if action == "export":
-                out = nmse.export(folder)
-                self.log(f"Exported decoded saves for NMSE: {out}", "ok")
-                messagebox.showinfo("Exported for NMSE",
-                                    f"In NMSE, open this folder:\n\n{out}\n\n"
-                                    "Edit and save there, then use Import from NMSE.", parent=self)
-                self._open_path(out)
-            elif action == "compare":
-                report = nmse.compare(folder)
-                text = nmse.render_compare_text(report)
-                self._set_nms_text(text)
-                self._show_text_dialog("Compare original vs modified", text)
-            elif action == "import":
-                report = nmse.compare(folder)
-                if report["missing"]:
-                    messagebox.showerror("Files missing", "These files are missing from the nmse folder:\n\n" +
-                                         "\n".join(report["missing"]), parent=self)
-                    return
-                if report["invalid_json"]:
-                    first = report["invalid_json"][0]
-                    messagebox.showerror("Invalid JSON in NMSE edit",
-                                         f"{first['relative']}\n\n{first['error']}\n\nNothing was imported. Fix the file in NMSE and save again.",
-                                         parent=self)
-                    return
-                if not report["changed"]:
-                    messagebox.showinfo("No changes", "NMSE has not changed any file. Did you save in NMSE?", parent=self)
-                    return
-                lines = [f"{item['relative']}  ({item['original_size']} -> {item['edited_size']} bytes)"
-                         for item in report["files"] if item["changed"]]
-                if not messagebox.askyesno("Import NMSE edits",
-                                           "Import these changed files into the download?\n\n" + "\n".join(lines) +
-                                           "\n\nA timestamped backup of the original files is created first. Continue?",
-                                           parent=self, icon="warning"):
-                    return
-                result = nmse.import_edits_detailed(folder)
-                text = "Imported: " + ", ".join(result["changed"]) + f"\nBackup: {result['backup']}"
-                self._set_nms_text(text)
-                self.log("NMSE edits imported: " + ", ".join(result["changed"]) + f" (backup: {result['backup']})", "ok")
-                messagebox.showinfo("Imported", "Imported:\n" + "\n".join(result["changed"]) +
-                                    f"\n\nEditable-file backup:\n{result['backup']}\n\nNow click Upload and pick the same download.", parent=self)
+            from .nms_cloud import workspaces
+            workspace, _backup = workspaces.load(folder)
         except Exception as exc:
-            self.log(f"NMSE {action} failed: {exc}", "error")
-            messagebox.showerror(f"NMSE {action} failed", redact(exc), parent=self)
+            messagebox.showerror("Cannot open download", redact(exc), parent=self)
+            return
+        candidates: list[tuple[str, Path]] = []
+        for container in workspace.get("containers", []):
+            for item in container.get("files", []):
+                path = Path(folder) / item["path"]
+                try:
+                    info = save_edit.read_save_file(path)
+                except Exception:
+                    continue
+                candidates.append((f"{container['name']} / {item['name']}   [{info['label']}]", path))
+        if not candidates:
+            messagebox.showinfo("No editable save",
+                                "No editable file in this download could be decoded as a save or JSON file.", parent=self)
+            return
+        result = self._choose_dialog("Open a downloaded save",
+                                     "Choose the save file to open in the built-in Save Editor:",
+                                     [label for label, _path in candidates], confirm_label="OPEN IN SAVE EDITOR")
+        if result["index"] is None:
+            return
+        if not self._discard_if_dirty():
+            return
+        path = candidates[result["index"]][1]
+        if self._open_save_path(path):
+            self._set_editor_mode("graphical")
+            self._show_page("editor")
+
+    def inspect_save_file_dialog(self):
+        f = filedialog.askopenfilename(parent=self, title="Inspect a save file",
+                                       initialdir=self.settings.get("last_json_dir", self.settings["backup_dir"]),
+                                       filetypes=[("Save and JSON files", "*.hg *.json *.dat *.sav data"), ("All files", "*.*")])
+        if not f:
+            return
+        try:
+            info = save_edit.read_save_file(Path(f))
+            root = save_edit.parse_document(info["text"])
+            text = save_edit.summarize_document(root, meta=info["meta"])
+        except Exception as exc:
+            messagebox.showerror("Inspect failed", redact(exc), parent=self)
+            return
+        self._set_nms_text(text)
+        self.log(f"Inspected save file: {Path(f).name} ({info['label']}, {info['size']} bytes).", "ok")
+        self._show_text_dialog(f"Inspect: {Path(f).name}", text)
 
     def _set_nms_text(self, text: str):
         self.nms_text.configure(state="normal")
@@ -1455,34 +2109,32 @@ class App(tk.Tk):
         self.nms_text.configure(state="disabled")
 
     # ------------------------------------------------------------------ #
-    # No Man's Sky Toolkit
+    # Save Tools (built-in decoder, editor hand-off and diagnostics)
     # ------------------------------------------------------------------ #
     def _build_nms(self, page):
-        self._page_header(page, "NO MAN'S SKY TOOLKIT",
-                          "NMSE detection and launch, decoded-save export and import with backups, JSON validation, "
-                          "original-vs-modified comparison, and read-only diagnostics.")
+        self._page_header(page, "SAVE TOOLS",
+                          "Inspect encoded save files, open them in the built-in graphical Save Editor, validate JSON and "
+                          "scan decoded saves. No separate editor is required.")
         row = tk.Frame(page, bg=BG)
         row.pack(fill="x", pady=(0, 4))
-        self._button(row, "DETECT NMSE", self.detect_nmse_action, tone="success").pack(side="left", padx=(0, 6))
-        self._button(row, "LOCATE NMSE EXECUTABLE\u2026", self.locate_nmse, primary=True).pack(side="left", padx=6)
-        self._button(row, "LAUNCH NMSE", self.launch_nmse).pack(side="left", padx=6)
-        self._button(row, "GET NMSE", lambda: self._open_path("https://github.com/vectorcmdr/NMSE/releases/latest")).pack(side="left", padx=6)
-        self._button(row, "OPEN DOWNLOADS", self.open_nmse_folder, tone="ghost").pack(side="right")
-        self.nmse_path = tk.StringVar(value=self.settings.get("nmse_executable", "") or "NMSE not configured")
-        tk.Label(page, textvariable=self.nmse_path, bg=BG, fg=MUTED, font=_mono(9), anchor="w", wraplength=1000).pack(fill="x", pady=(2, 8))
+        self._button(row, "OPEN SAVE IN EDITOR", self.open_save, primary=True).pack(side="left", padx=(0, 6))
+        self._button(row, "OPEN DOWNLOAD IN EDITOR", self.editor_open_download, tone="success").pack(side="left", padx=6)
+        self._button(row, "INSPECT SAVE FILE", self.inspect_save_file_dialog, tone="gold").pack(side="left", padx=6)
+        self._button(row, "OPEN DOWNLOADS", self.open_downloads_folder, tone="ghost").pack(side="right")
+        self.tools_hint = tk.StringVar(
+            value="Built-in decoder: Xbox HGSAVEV2, NMS LZ4 stream, raw LZ4, plain JSON and JSON files. "
+                  "Edits are saved in the same format with a backup.")
+        tk.Label(page, textvariable=self.tools_hint, bg=BG, fg=MUTED, font=_mono(9), anchor="w",
+                 wraplength=1000).pack(fill="x", pady=(2, 8))
 
-        tk.Label(page, text="DECODED SAVE WORKFLOW", bg=BG, fg=FAINT, font=_font(8, True)).pack(anchor="w")
+        tk.Label(page, text="DECODED SAVE DIAGNOSTICS", bg=BG, fg=FAINT, font=_font(8, True)).pack(anchor="w")
         flow = tk.Frame(page, bg=BG)
-        flow.pack(fill="x", pady=(4, 4))
-        self._button(flow, "EXPORT DECODED SAVES", lambda: self.nmse_action("export"), primary=True).pack(side="left", padx=(0, 6))
-        self._button(flow, "COMPARE ORIGINAL VS MODIFIED", lambda: self.nmse_action("compare")).pack(side="left", padx=6)
-        self._button(flow, "IMPORT EDITED SAVES", lambda: self.nmse_action("import"), tone="success").pack(side="left", padx=6)
-        self._button(flow, "VALIDATE JSON", self.validate_nms_json).pack(side="left", padx=6)
-        flow2 = tk.Frame(page, bg=BG)
-        flow2.pack(fill="x", pady=(2, 8))
-        self._button(flow2, "SCAN DECODED SAVE FOLDER", self.scan_nms_folder, primary=True).pack(side="left", padx=(0, 6))
-        self._button(flow2, "OPEN SCAN FOLDER", self.open_nms_scan_folder).pack(side="left", padx=6)
-        self._button(flow2, "SAVE DIAGNOSTICS REPORT", self.save_nms_report).pack(side="left", padx=6)
+        flow.pack(fill="x", pady=(4, 8))
+        self._button(flow, "VALIDATE JSON", self.validate_nms_json, padx=12, pady=7, font_size=9).pack(side="left", padx=(0, 6))
+        self._button(flow, "SCAN DECODED SAVE FOLDER", self.scan_nms_folder, primary=True, padx=12, pady=7,
+                     font_size=9).pack(side="left", padx=6)
+        self._button(flow, "OPEN SCAN FOLDER", self.open_nms_scan_folder, padx=12, pady=7, font_size=9).pack(side="left", padx=6)
+        self._button(flow, "SAVE DIAGNOSTICS REPORT", self.save_nms_report, padx=12, pady=7, font_size=9).pack(side="left", padx=6)
         self.nms_report = None
         self.nms_scan_folder = None
         frame, self.nms_text = self._scrolled_text(page, height=16, mono=True, wrap="word")
@@ -1493,101 +2145,27 @@ class App(tk.Tk):
 
     def _nms_intro_text(self):
         return (
-            "WORKFLOW\n"
+            "BUILT-IN WORKFLOW (NO SEPARATE EDITOR)\n"
             "1. Download a verified Xbox cloud backup in Xbox Cloud Sync.\n"
-            "2. Export decoded saves to the download's nmse folder.\n"
-            "3. Open that folder in NMSE, edit and save.\n"
-            "4. Compare original vs modified, then Import edited saves. A timestamped backup is made first.\n"
-            "5. Validate the JSON or scan the decoded folder with read-only diagnostics.\n"
-            "6. Upload only after you have verified the changes in game.\n\n"
-            "IMPORT SAFETY\n"
-            "Edited files that look like JSON must be valid JSON. Missing or malformed files stop the whole import "
-            "before anything is written. Unmodified files are never rewritten. Unknown fields are preserved.\n\n"
-            "NMSE is a separate project (AGPL-3.0). XCSE launches an installed copy and exchanges files; it does not "
-            "bundle or redistribute NMSE.\n"
+            "2. Click OPEN DOWNLOAD IN EDITOR (or OPEN SAVE IN EDITOR) and choose a save file.\n"
+            "3. Use the GRAPHICAL sections or RAW JSON to edit. Click SAVE (or APPLY CHANGES first).\n"
+            "   XCSE decodes the file, validates it, makes a timestamped backup and writes it back in the same format.\n"
+            "4. Use Xbox Cloud Sync -> UPLOAD and pick the same download. Upload checks for cloud changes first.\n"
+            "5. Validate JSON or scan a decoded save folder with read-only diagnostics at any time.\n\n"
+            "BUILT-IN SAVE EDITOR\n"
+            "Opens Xbox HGSAVEV2, NMS LZ4 stream, raw LZ4 blocks, plain JSON save payloads and ordinary JSON files.\n"
+            "The graphical sections cover save overview, player values and currencies, starships, multi-tools, "
+            "inventories, settlements, frigates, exocraft, companions and every field through All values.\n"
+            "Unknown fields stay in the save. Obfuscated game keys are matched with the built-in key map.\n"
+            "A backup of the current file is always made before a save is written.\n"
         )
 
-    def locate_nmse(self):
-        path = filedialog.askopenfilename(parent=self, title="Locate No Man's Sky Save Editor (NMSE)",
-                                          initialdir=self.settings.get("nmse_dir", str(Path.home())),
-                                          filetypes=[("Windows applications", "*.exe"), ("All files", "*.*")])
-        if not path:
-            return
-        ok, message = self._validate_nmse_path(path)
-        if not ok:
-            messagebox.showerror("Invalid NMSE executable", message, parent=self)
-            return
-        self.settings["nmse_executable"] = path
-        self.settings["nmse_dir"] = str(Path(path).parent)
-        save_settings(self.settings)
-        self.nmse_path.set(path)
-        self.log(f"NMSE executable configured: {path}", "ok")
-        if "does not contain" in message:
-            messagebox.showwarning("Check the file", message, parent=self)
-        self._refresh_dashboard()
-
-    @staticmethod
-    def _validate_nmse_path(path):
-        from .nms_cloud import nmse
-        return nmse.validate_executable(path)
-
-    def detect_nmse_action(self):
-        from .nms_cloud import nmse
-        extra = [self.settings.get("nmse_executable", "")]
-
-        def work():
-            return nmse.detect_nmse(extra)
-
-        def done(found, error):
-            if error:
-                messagebox.showerror("NMSE detection failed", str(error), parent=self)
-                return
-            if not found:
-                messagebox.showinfo("NMSE not detected",
-                                    "No NMSE executable was found in the usual folders.\n\n"
-                                    "Install NMSE from its official releases page, then use Locate NMSE executable.", parent=self)
-                return
-            if len(found) == 1:
-                chosen = found[0]
-            else:
-                chosen = self._choose_nmse(found)
-            if chosen:
-                self.settings["nmse_executable"] = str(chosen)
-                self.settings["nmse_dir"] = str(chosen.parent)
-                save_settings(self.settings)
-                self.nmse_path.set(str(chosen))
-                self.log(f"NMSE detected: {chosen}", "ok")
-                self._refresh_dashboard()
-
-        self._run_task(work, done, "Detecting NMSE\u2026")
-
-    def _choose_nmse(self, found):
-        labels = [str(p) for p in found]
-        result = self._choose_dialog("NMSE executables found", "Choose the NMSE executable to use:", labels,
-                                     confirm_label="USE THIS NMSE")
-        if result["index"] is None:
-            return None
-        return found[result["index"]]
-
-    def launch_nmse(self):
-        path = self.settings.get("nmse_executable", "")
-        ok, message = self._validate_nmse_path(path)
-        if not ok:
-            messagebox.showinfo("NMSE not configured", message + "\n\nUse Locate NMSE executable first.", parent=self)
-            return
-        try:
-            subprocess.Popen([path], cwd=str(Path(path).parent))
-            self.log(f"Launched NMSE: {path}", "ok")
-        except Exception as exc:
-            messagebox.showerror("Could not launch NMSE", redact(exc), parent=self)
-
-    def open_nmse_folder(self):
+    def open_downloads_folder(self):
         folder = Path(self.settings["backup_dir"]) / "xbox-cloud" / "downloads"
         folder.mkdir(parents=True, exist_ok=True)
         self._open_path(folder)
 
     def validate_nms_json(self):
-        from .nms_cloud import nmse
         folder = filedialog.askdirectory(parent=self, title="Choose a folder of decoded JSON files",
                                          initialdir=self.settings.get("last_nms_scan", self.settings["backup_dir"]))
         if not folder:
@@ -1599,8 +2177,9 @@ class App(tk.Tk):
         good, bad = 0, []
         for p in files:
             try:
-                ok, message = nmse.validate_json_text(p.read_bytes())
-            except OSError as exc:
+                save_edit.parse_document(p.read_text(encoding="utf-8-sig"))
+                ok, message = True, ""
+            except (OSError, UnicodeError, JsonValidationError) as exc:
                 ok, message = False, str(exc)
             if ok:
                 good += 1
@@ -1701,14 +2280,16 @@ class App(tk.Tk):
     def _settlement_intro_text(self):
         return (
             "HOW TO USE\n"
-            "1. Download a fresh Xbox cloud backup and export it to NMSE (or decode it).\n"
+            "1. Open your downloaded save in Save Editor. Use SAVE AS\u2026 with a .json file name to write a decoded "
+            "copy, or use a folder that already has decoded JSON saves.\n"
             "2. Inspect the decoded JSON folder. XCSE lists player identities from UsedDiscoveryOwnersV2 and every "
             "SettlementStatesV2 record with its Owner status.\n"
             "3. Choose Repair selected settlement owner. Pick the record to repair, then align its existing Owner "
             "fields with a player identity from this save, or enter values manually.\n"
             "4. Review the before/after preview and warnings. Confirm to apply.\n"
-            "5. XCSE backs up the file, writes atomically, and validates that only that Owner object changed.\n"
-            "6. Import the edited save into NMSE and test in game before uploading to Xbox cloud.\n\n"
+            "5. XCSE backs up the JSON file, writes atomically, and validates that only that Owner object changed.\n"
+            "6. Open the repaired JSON in Save Editor and use SAVE AS\u2026 to write it back to your downloaded save file "
+            "(use the same file name as the downloaded file). Test in game before uploading to Xbox cloud.\n\n"
             "WHAT IS VERIFIED\n"
             "Save structure was checked against NMSE (SettlementLogic.cs, SaveSlotManager.cs, MainStatsPanel.cs) and "
             "MBINCompiler (GcSettlementState.cs, GcDiscoveryOwner.cs): PlayerStateData.SettlementStatesV2 records hold "
@@ -1771,7 +2352,7 @@ class App(tk.Tk):
         if not self.settlement_folder or not self.settlement_folder.is_dir():
             messagebox.showinfo("Inspect first", "Run Inspect decoded save folder first, then select a file from it.", parent=self)
             return
-        file_path = filedialog.askopenfilename(parent=self, title="Select decoded NMSE JSON file containing SettlementStatesV2",
+        file_path = filedialog.askopenfilename(parent=self, title="Select decoded JSON file containing SettlementStatesV2",
                                                initialdir=str(self.settlement_folder),
                                                filetypes=[("JSON files", "*.json"), ("All files", "*.*")])
         if not file_path:
@@ -1886,7 +2467,8 @@ class App(tk.Tk):
                 f"Owner status after repair: {validation.get('owner_status_after', 'unknown')}\n"
                 f"Only the selected Owner object changed: {validation.get('only_target_owner_changed', False)}\n"
                 f"Backup: {result['backup']}\n\n"
-                "Import through NMSE, then test in game before uploading to Xbox cloud.", parent=self)
+                "Open the repaired JSON in Save Editor, save it back to your downloaded save file, then test in game "
+                "before uploading to Xbox cloud.", parent=self)
             self._refresh_dashboard()
 
         self._run_task(work, done, "Writing verified settlement repair\u2026")
@@ -2187,17 +2769,18 @@ class App(tk.Tk):
         about = (
             "Back up, inspect, edit and recover Xbox game saves.\n"
             "Save Library: local Xbox save discovery, SHA-256 backups, verification and safe restore.\n"
-            "Built-in Editor: JSON validation, tree and raw views, search and replace, comparison.\n"
-            "No Man's Sky Toolkit: NMSE hand-off, JSON validation, read-only diagnostics.\n"
+            "Save Editor: full graphical No Man's Sky save editor with raw JSON fallback, built-in save decoder "
+            "and encoder, validation, tree view, search and replace, undo/redo, comparison and backups.\n"
+            "Save Tools: inspect encoded saves, validate JSON and scan decoded saves.\n"
             "Settlement Recovery: owner diagnostics and guarded, previewed Owner metadata repair.\n\n"
             "Xbox Cloud Sync is experimental. It uses the Xbox app's own signed-in account through the "
             "native broker and never bypasses Xbox authentication or conflict protection.\n\n"
             "The emblem is a custom glitch-style Xbox-inspired design drawn by XCSE. It is not a Microsoft "
             "logo and does not imply endorsement.\n\n"
             "nms_cloud is adapted from Save Garage by its contributors, including LotteWS's Xbox cloud work, "
-            "under GPL-3.0. NMSE is a separate project under AGPL-3.0 and is not bundled.\n"
-            "Save structure references: NMSE (SettlementLogic.cs, SaveSlotManager.cs, MainStatsPanel.cs) and "
-            "MBINCompiler (GcSettlementState.cs, GcDiscoveryOwner.cs)."
+            "under GPL-3.0. Save format documentation and field-name mapping data come from MBINCompiler "
+            "(mapping.json, LGPL-3.0); see the bundled NOTICE and LGPL-3.0 files. NMSE is not bundled or required.\n"
+            "Save structure references: MBINCompiler (mapping.json, GcSettlementState.cs, GcDiscoveryOwner.cs)."
         )
         tk.Label(win, text=about, bg=BG, fg=MUTED, font=_font(8), justify="left", wraplength=560).pack(padx=30, pady=(4, 10))
         self._button(win, "CLOSE", win.destroy, primary=True).pack(pady=(0, 16))
@@ -2296,7 +2879,7 @@ class App(tk.Tk):
 
     def _on_close(self):
         if self._editor_dirty and not messagebox.askyesno(
-            "Unsaved changes", "The JSON editor has unsaved changes. Close XCSE and discard them?", parent=self
+            "Unsaved changes", "The save editor has unsaved changes. Close XCSE and discard them?", parent=self
         ):
             return
         self._alive = False

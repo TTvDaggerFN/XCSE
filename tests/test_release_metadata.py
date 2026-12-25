@@ -1,4 +1,4 @@
-"""Release consistency checks for version 24.0.1 metadata, assets and build files."""
+"""Release consistency checks for version 24.0.2 metadata, assets and build files."""
 from __future__ import annotations
 
 import re
@@ -11,7 +11,7 @@ from xbox_save_editor import (APP_COPYRIGHT, APP_NAME, APP_PUBLISHER, APP_SHORT_
                               APP_VERSION, __version__)
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "24.0.1"
+VERSION = "24.0.2"
 PRODUCT = "XCSE - Xbox Cloud Save Editor"
 PUBLISHER = "Dagger Development Team"
 COPYRIGHT = "\u00a9 2026 Dagger Development Team"
@@ -40,16 +40,16 @@ class VersionMetadataTests(unittest.TestCase):
     def test_version_info_resource(self):
         text = (ROOT / "version_info.txt").read_text(encoding="utf-8")
         for needed in (
-            "filevers=(24, 0, 1, 0)",
-            "prodvers=(24, 0, 1, 0)",
+            "filevers=(24, 0, 2, 0)",
+            "prodvers=(24, 0, 2, 0)",
             "StringStruct('CompanyName', 'Dagger Development Team')",
             "StringStruct('FileDescription', 'XCSE - Xbox Cloud Save Editor')",
-            "StringStruct('FileVersion', '24.0.1.0')",
+            "StringStruct('FileVersion', '24.0.2.0')",
             "StringStruct('InternalName', 'XCSE')",
             "StringStruct('LegalCopyright', '\\u00a9 2026 Dagger Development Team')",
             "StringStruct('OriginalFilename', 'XCSE.exe')",
             "StringStruct('ProductName', 'XCSE - Xbox Cloud Save Editor')",
-            "StringStruct('ProductVersion', '24.0.1')",
+            "StringStruct('ProductVersion', '24.0.2')",
             "VarStruct('Translation', [1033, 1200])",
         ):
             self.assertIn(needed, text)
@@ -61,12 +61,12 @@ class VersionMetadataTests(unittest.TestCase):
         self.assertTrue(raw.startswith(b"\xef\xbb\xbf"), "installer script must be UTF-8 with BOM for Inno Setup")
         text = raw.decode("utf-8-sig")
         for needed in (
-            '#define MyAppVersion "24.0.1"',
+            '#define MyAppVersion "24.0.2"',
             '#define MyAppPublisher "Dagger Development Team"',
             '#define MyAppCopyright "\u00a9 2026 Dagger Development Team"',
             '#define MyAppName "XCSE - Xbox Cloud Save Editor"',
-            "OutputBaseFilename=XCSE_v24.0.1_Setup",
-            "VersionInfoVersion=24.0.1.0",
+            "OutputBaseFilename=XCSE_v24.0.2_Setup",
+            "VersionInfoVersion=24.0.2.0",
             "VersionInfoProductVersion={#MyAppVersion}",
             "AppCopyright={#MyAppCopyright}",
             "SetupIconFile=..\\assets\\xcse.ico",
@@ -75,6 +75,8 @@ class VersionMetadataTests(unittest.TestCase):
             "Source: \"..\\CHANGELOG.md\"",
             "Source: \"..\\TESTING_REPORT.md\"",
             "Source: \"..\\xbox_save_editor\\nms_cloud\\LICENSE\"",
+            "Source: \"..\\xbox_save_editor\\data\\NOTICE.txt\"",
+            "Source: \"..\\xbox_save_editor\\data\\LICENSE-LGPL-3.0.txt\"",
             "Name: \"desktopicon\"",
             "Tasks: desktopicon",
             "{autoprograms}\\XCSE",
@@ -88,6 +90,9 @@ class VersionMetadataTests(unittest.TestCase):
             self.assertNotIn(old, text)
         for required_file in ("README.md", "CHANGELOG.md", "TESTING_REPORT.md",
                               "xbox_save_editor/nms_cloud/LICENSE",
+                              "xbox_save_editor/data/nms_mapping.json",
+                              "xbox_save_editor/data/NOTICE.txt",
+                              "xbox_save_editor/data/LICENSE-LGPL-3.0.txt",
                               "xbox_save_editor/nms_cloud/windows/native_storage_broker.ps1"):
             self.assertTrue((ROOT / required_file).exists(), required_file)
 
@@ -101,6 +106,8 @@ class VersionMetadataTests(unittest.TestCase):
             "\"settlements\"", "\"nmse\"", "\"games\"", "\"download\"", "\"upload\"",
             "\"uploads\"", "\"storage\"", "\"transport\"", "\"errors\"", "\"native_bridge\"",
             "\"discovery\"", "\"backup\"", "\"workspaces\"", "\"common\"", "\"repair\"",
+            "\"save_codec\"", "xbox_save_editor.save_editor", "xbox_save_editor.json_editor",
+            "nms_mapping.json", "NOTICE.txt", "LICENSE-LGPL-3.0.txt",
             "launch_xbox_app_broker.ps1", "native_storage_broker.ps1",
             "upx=False",
             '[str(ROOT / "run_xcse.py")]',
@@ -113,15 +120,15 @@ class VersionMetadataTests(unittest.TestCase):
         exe_bat = (ROOT / "build_exe.bat").read_text(encoding="utf-8")
         installer_bat = (ROOT / "build_windows_installer.bat").read_text(encoding="utf-8")
         run_bat = (ROOT / "run_windows.bat").read_text(encoding="utf-8")
-        self.assertIn("24.0.1", exe_bat)
+        self.assertIn("24.0.2", exe_bat)
         self.assertIn("XCSE.spec", exe_bat)
         self.assertIn("dist\\XCSE\\XCSE.exe", exe_bat)
         self.assertIn("import tkinter", exe_bat)
         self.assertNotIn("XboxSaveEditor", exe_bat)
-        self.assertIn("24.0.1", installer_bat)
+        self.assertIn("24.0.2", installer_bat)
         self.assertIn("XCSE.spec", installer_bat)
         self.assertIn("installer\\XCSE.iss", installer_bat)
-        self.assertIn("XCSE_v24.0.1_Setup.exe", installer_bat)
+        self.assertIn("XCSE_v24.0.2_Setup.exe", installer_bat)
         self.assertIn("dist\\XCSE\\XCSE.exe", installer_bat)
         self.assertIn("ISCC", installer_bat)
         self.assertIn("import tkinter", installer_bat)
@@ -130,21 +137,21 @@ class VersionMetadataTests(unittest.TestCase):
 
     def test_documents_mention_current_version(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        self.assertIn("Version 24.0.1", readme)
+        self.assertIn("Version 24.0.2", readme)
         self.assertIn(PRODUCT, readme)
         self.assertIn(PUBLISHER, readme)
         self.assertIn("2026 Dagger Development Team", readme)
         self.assertIn("experimental", readme.lower())
         self.assertIn("EXE and installer were **not** compiled", readme)
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        self.assertIn("## [24.0.1]", changelog)
+        self.assertIn("## [24.0.2]", changelog)
         self.assertIn(PUBLISHER, changelog)
         self.assertIn(COPYRIGHT, changelog)
         build_doc = (ROOT / "WINDOWS_BUILD_README.md").read_text(encoding="utf-8")
-        self.assertIn("24.0.1", build_doc)
-        self.assertIn("Output\\XCSE_v24.0.1_Setup.exe", build_doc)
+        self.assertIn("24.0.2", build_doc)
+        self.assertIn("Output\\XCSE_v24.0.2_Setup.exe", build_doc)
         report = (ROOT / "TESTING_REPORT.md").read_text(encoding="utf-8")
-        self.assertIn("24.0.1", report)
+        self.assertIn("24.0.2", report)
         self.assertIn(PUBLISHER, report)
 
     def test_gui_uses_version_branding(self):

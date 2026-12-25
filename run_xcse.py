@@ -1,4 +1,4 @@
-"""Frozen-app entry point for XCSE - Xbox Cloud Save Editor 24.0.1.
+"""Frozen-app entry point for XCSE - Xbox Cloud Save Editor 24.0.2.
 
 PyInstaller runs its entry script as a top-level module named ``__main__`` with no
 parent package, so relative imports fail there. The spec therefore starts from

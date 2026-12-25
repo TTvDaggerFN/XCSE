@@ -3,7 +3,7 @@ setlocal
 cd /d "%~dp0"
 
 echo ==========================================
-echo   XCSE - Xbox Cloud Save Editor 24.0.1
+echo   XCSE - Xbox Cloud Save Editor 24.0.2
 echo   Windows EXE and Installer Builder
 echo ==========================================
 echo.
@@ -36,7 +36,7 @@ py -m pip install --upgrade -r requirements-build.txt
 if errorlevel 1 goto :err
 
 echo.
-echo Building XCSE 24.0.1 application...
+echo Building XCSE 24.0.2 application...
 py -m PyInstaller --noconfirm --clean XCSE.spec
 if errorlevel 1 goto :err
 if not exist "dist\XCSE\XCSE.exe" (
@@ -56,28 +56,28 @@ if not defined ISCC (
   echo EXE BUILD COMPLETE: dist\XCSE\XCSE.exe
   echo Installer was NOT compiled because Inno Setup 6 was not found.
   echo Install Inno Setup 6 from https://jrsoftware.org/isinfo.php
-  echo Then run this file again to create Output\XCSE_v24.0.1_Setup.exe.
+  echo Then run this file again to create Output\XCSE_v24.0.2_Setup.exe.
   pause
   exit /b 2
 )
 
 echo.
-echo Creating XCSE 24.0.1 Setup installer...
+echo Creating XCSE 24.0.2 Setup installer...
 "%ISCC%" installer\XCSE.iss
 if errorlevel 1 goto :err
-if not exist "Output\XCSE_v24.0.1_Setup.exe" (
-  echo ERROR: Output\XCSE_v24.0.1_Setup.exe was not produced.
+if not exist "Output\XCSE_v24.0.2_Setup.exe" (
+  echo ERROR: Output\XCSE_v24.0.2_Setup.exe was not produced.
   goto :err
 )
 
 rem Keep the shorter name from the release notes as an identical copy.
-copy /y "Output\XCSE_v24.0.1_Setup.exe" "Output\XCSE-Setup.exe" >nul
+copy /y "Output\XCSE_v24.0.2_Setup.exe" "Output\XCSE-Setup.exe" >nul
 if errorlevel 1 goto :err
 
 echo.
 echo BUILD COMPLETE:
 echo Application: dist\XCSE\XCSE.exe
-echo Installer:   Output\XCSE_v24.0.1_Setup.exe
+echo Installer:   Output\XCSE_v24.0.2_Setup.exe
 echo              Output\XCSE-Setup.exe  (same file)
 pause
 exit /b 0

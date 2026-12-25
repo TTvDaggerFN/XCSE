@@ -582,7 +582,7 @@ def scan_folder(folder: Path) -> dict:
     return {
         "schema": 2,
         "tool": "XCSE Settlement Repair & Recovery",
-        "version": "24.0.1",
+        "version": "24.0.2",
         "folder": str(folder),
         "files_scanned": len(reports),
         "valid_files": sum(r["status"] == "ok" for r in reports),

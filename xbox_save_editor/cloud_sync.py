@@ -22,7 +22,7 @@ NMS_TITLE_ID = str(int(NMS_SCID[-8:], 16))
 ACTIVE_MODULES = (
     "common.py", "discovery.py", "backup.py", "workspaces.py", "storage.py",
     "transport.py", "errors.py", "native_bridge.py", "download.py", "upload.py",
-    "uploads.py", "games.py", "nmse.py", "settlements.py", "repair.py",
+    "uploads.py", "games.py", "nmse.py", "save_codec.py", "settlements.py", "repair.py",
 )
 REQUIRED_WINDOWS_SCRIPTS = ("launch_xbox_app_broker.ps1", "native_storage_broker.ps1")
 REQUIRED_BACKEND = ("storage.py", "errors.py", "workspaces.py")

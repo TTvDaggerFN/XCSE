@@ -92,6 +92,32 @@ class StaticGuiOptionTests(unittest.TestCase):
                     bad.append((node.lineno, cls, kw.arg))
         self.assertEqual(bad, [], "Tk/ttk widgets use options that Tcl rejects")
 
+    def test_built_in_save_editor_is_wired_in_the_editor_tab(self):
+        text = GUI.read_text(encoding="utf-8")
+        for needed in ("def _build_editor", "def _set_editor_mode", "def _show_graph_section",
+                       "def _apply_graphical_form", "def _commit_graphical_document",
+                       "def _refresh_node_tree", "def _apply_node_value", "def _rename_node",
+                       "def _add_node_child", "def _delete_node", "def open_save",
+                       "def _open_save_path", "def save_json_file", "def editor_open_download",
+                       "def inspect_save_file_dialog", "self._set_editor_mode(\"graphical\")",
+                       '"2. OPEN IN SAVE EDITOR", self.editor_open_download',
+                       '"OPEN DOWNLOAD IN EDITOR", self.editor_open_download',
+                       'self.pages["editor"]'):
+            self.assertIn(needed, text)
+        # The Editor tab must not depend on NMSE or ask the user to install it.
+        for removed in ("def nmse_action", "def detect_nmse_action", "def locate_nmse",
+                        "def launch_nmse", "DETECT NMSE", "LOCATE NMSE EXECUTABLE",
+                        "LAUNCH NMSE", "EXPORT DECODED SAVES", "IMPORT EDITED SAVES",
+                        "self.nmse_path"):
+            self.assertNotIn(removed, text)
+        self.assertNotIn('"2. EXPORT TO NMSE"', text)
+        self.assertNotIn('"3. IMPORT FROM NMSE"', text)
+        self.assertIn("Save Tools", text)
+        self.assertIn("All values", text)
+        # The editor panel must contain both views and the raw panel must be inside editor_body.
+        self.assertIn("self.raw_panel = tk.Frame(self.editor_body", text)
+        self.assertIn("self.graphical_panel = tk.Frame(self.editor_body", text)
+
 
 class EntryPointTests(unittest.TestCase):
     def test_frozen_launcher_uses_absolute_imports(self):
