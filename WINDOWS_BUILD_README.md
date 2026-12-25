@@ -59,6 +59,9 @@ user; it is not removed by the uninstaller.
 
 ## What is in the build
 
+- `run_xcse.py` — small launcher used as the PyInstaller entry script. It uses absolute
+  imports only, because PyInstaller runs its entry script as a top-level module (a relative
+  import there stops the app with "attempted relative import with no known parent package").
 - `XCSE.spec` — one-folder windowed application named `XCSE`; hidden imports for every
   `xbox_save_editor.nms_cloud` module (`settlements`, `nmse`, `games`, `download`, `upload`,
   `uploads`, `storage`, `transport`, `errors`, `native_bridge`, `discovery`, `backup`,

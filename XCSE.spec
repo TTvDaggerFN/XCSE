@@ -19,7 +19,9 @@ NMS_MODULES = [
 hiddenimports = ["xbox_save_editor.nms_cloud." + name for name in NMS_MODULES]
 
 a = Analysis(
-    [str(ROOT / "xbox_save_editor" / "__main__.py")],
+    # Entry script must use absolute imports only: PyInstaller runs it as a
+    # top-level module with no parent package (do not use xbox_save_editor/__main__.py).
+    [str(ROOT / "run_xcse.py")],
     pathex=[str(ROOT)],
     binaries=[],
     datas=[

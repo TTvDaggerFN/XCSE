@@ -103,6 +103,7 @@ class VersionMetadataTests(unittest.TestCase):
             "\"discovery\"", "\"backup\"", "\"workspaces\"", "\"common\"", "\"repair\"",
             "launch_xbox_app_broker.ps1", "native_storage_broker.ps1",
             "upx=False",
+            '[str(ROOT / "run_xcse.py")]',
         ):
             self.assertIn(needed, text)
         self.assertNotIn("XboxSaveEditor", text)

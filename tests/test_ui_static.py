@@ -1,0 +1,121 @@
+"""Static checks for Tkinter usage and the frozen entry point.
+
+Tkinter is not installed in every build environment, so these tests read the
+source code instead of opening a window. They catch options that Tcl rejects at
+runtime (for example ``relwidth`` passed to ``pack``) and entry-point imports
+that fail in the PyInstaller build.
+"""
+from __future__ import annotations
+
+import ast
+import importlib
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+GUI = ROOT / "xbox_save_editor" / "gui.py"
+
+PACK_OPTIONS = {"after", "anchor", "before", "expand", "fill", "in_", "ipadx", "ipady", "padx", "pady", "side"}
+GRID_OPTIONS = {"column", "columnspan", "in_", "ipadx", "ipady", "padx", "pady", "row", "rowspan", "sticky"}
+PLACE_OPTIONS = {"anchor", "bordermode", "height", "in_", "relheight", "relwidth", "relx", "rely", "width", "x", "y"}
+
+# Checked option names per Tk/ttk class. Ttk widgets must not get Tk-only options
+# such as ``bg`` or ``fg``; a new widget class must be added here after review.
+WIDGET_OPTIONS = {
+    "tk.BooleanVar": {"value"},
+    "tk.StringVar": {"value"},
+    "tk.Button": {"activebackground", "activeforeground", "bd", "bg", "command", "cursor",
+                  "disabledforeground", "fg", "font", "highlightbackground", "highlightcolor",
+                  "highlightthickness", "padx", "pady", "relief", "text"},
+    "tk.Canvas": {"bg", "height", "highlightbackground", "highlightcolor", "highlightthickness",
+                  "width"},
+    "tk.Checkbutton": {"activebackground", "activeforeground", "anchor", "bg", "command", "fg",
+                       "font", "highlightbackground", "highlightcolor", "highlightthickness",
+                       "justify", "selectcolor", "text", "variable", "wraplength"},
+    "tk.Entry": {"bg", "fg", "font", "highlightbackground", "highlightcolor", "highlightthickness",
+                 "insertbackground", "relief", "textvariable", "width"},
+    "tk.Frame": {"bg", "cursor", "height", "highlightbackground", "highlightcolor",
+                 "highlightthickness", "width"},
+    "tk.Label": {"anchor", "bg", "fg", "font", "highlightbackground", "highlightcolor",
+                 "highlightthickness", "justify", "padx", "pady", "text", "textvariable",
+                 "wraplength"},
+    "tk.Listbox": {"activestyle", "bg", "fg", "font", "highlightbackground", "highlightcolor",
+                   "highlightthickness", "relief", "selectbackground", "selectforeground"},
+    "tk.Text": {"autoseparators", "bg", "fg", "font", "height", "highlightbackground",
+                "highlightcolor", "highlightthickness", "insertbackground", "maxundo", "padx",
+                "pady", "relief", "selectbackground", "selectforeground", "undo", "wrap"},
+    "tk.Toplevel": {"bd", "bg", "class_", "container", "cursor", "height", "highlightbackground",
+                    "highlightcolor", "highlightthickness", "menu", "padx", "pady", "relief",
+                    "screen", "takefocus", "use", "width"},
+    "ttk.Combobox": {"font", "state", "width"},
+    "ttk.Progressbar": {"length", "mode", "style"},
+    "ttk.Scrollbar": {"command", "orient"},
+    "ttk.Style": set(),
+    "ttk.Treeview": {"columns", "height", "selectmode", "show"},
+}
+
+
+class StaticGuiOptionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tree = ast.parse(GUI.read_text(encoding="utf-8"), filename=str(GUI))
+
+    def test_geometry_managers_use_valid_options(self):
+        allowed_by_manager = {"pack": PACK_OPTIONS, "grid": GRID_OPTIONS, "place": PLACE_OPTIONS}
+        bad = []
+        for node in ast.walk(self.tree):
+            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+                continue
+            allowed = allowed_by_manager.get(node.func.attr)
+            if allowed is None:
+                continue
+            for kw in node.keywords:
+                if kw.arg is not None and kw.arg not in allowed:
+                    bad.append((node.lineno, node.func.attr, kw.arg))
+        self.assertEqual(bad, [], "Tk geometry calls use options that Tcl rejects")
+
+    def test_widget_constructors_use_valid_options(self):
+        bad = []
+        for node in ast.walk(self.tree):
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and isinstance(node.func.value, ast.Name)
+                    and node.func.value.id in ("tk", "ttk")):
+                continue
+            cls = f"{node.func.value.id}.{node.func.attr}"
+            allowed = WIDGET_OPTIONS.get(cls)
+            if allowed is None:
+                bad.append((node.lineno, cls, "(no reviewed option list)"))
+                continue
+            for kw in node.keywords:
+                if kw.arg is not None and kw.arg not in allowed:
+                    bad.append((node.lineno, cls, kw.arg))
+        self.assertEqual(bad, [], "Tk/ttk widgets use options that Tcl rejects")
+
+
+class EntryPointTests(unittest.TestCase):
+    def test_frozen_launcher_uses_absolute_imports(self):
+        launcher = (ROOT / "run_xcse.py").read_text(encoding="utf-8")
+        self.assertIn("from xbox_save_editor.__main__ import run", launcher)
+        self.assertIn("sys.exit(run())", launcher)
+        self.assertNotIn("from .", launcher)
+        spec = (ROOT / "XCSE.spec").read_text(encoding="utf-8")
+        self.assertIn('[str(ROOT / "run_xcse.py")]', spec)
+        self.assertNotIn('"__main__.py")', spec)
+
+    def test_launcher_module_exports_run(self):
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        launcher = importlib.import_module("run_xcse")
+        main_module = importlib.import_module("xbox_save_editor.__main__")
+        self.assertIs(launcher.run, main_module.run)
+
+    def test_main_module_supports_direct_script_run(self):
+        text = (ROOT / "xbox_save_editor" / "__main__.py").read_text(encoding="utf-8")
+        self.assertIn('if __package__ in (None, ""):', text)
+        self.assertIn("from xbox_save_editor import APP_NAME", text)
+        self.assertIn("from xbox_save_editor.gui import main", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

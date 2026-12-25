@@ -77,6 +77,16 @@ module, hardened file handling, and set version 24.0.1 everywhere.
 
 ### Fixed
 
+- **Startup errors found on the first Windows test (fixed after the first source package):**
+  - The frozen app stopped with `ImportError: attempted relative import with no known parent
+    package`. PyInstaller ran `xbox_save_editor\__main__.py` as a top-level script, where its
+    relative import fails. `XCSE.spec` now starts from `run_xcse.py`, which uses absolute
+    imports only; `__main__.py` also accepts a direct script run.
+  - The main window stopped with `TclError: bad option "-relwidth"`. The header accent bar
+    passed `relwidth` to Tk `pack`, which has no such option. The four colour slices now use
+    `place` with relative widths.
+- `tests/test_ui_static.py` checks Tk geometry and widget options by reading the GUI source,
+  so these option errors fail the tests without a display.
 - `nms_cloud/download.py`: `local_pfn` derived the package family name incorrectly from the
   installed package folder; it now converts `Name_Version_Arch__PublisherId` to
   `Name_PublisherId`.

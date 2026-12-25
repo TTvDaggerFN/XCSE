@@ -297,12 +297,14 @@ class App(tk.Tk):
         tk.Label(right, text=f"{APP_PUBLISHER}   \u2022   {APP_COPYRIGHT}", bg=BG_HEADER, fg=MUTED,
                  font=_font(9)).pack(anchor="e", pady=(8, 0))
 
+        # Tk pack has no relwidth option: place the four colour slices as fractions
+        # of the bar width. The bar keeps its own height of 3 pixels.
         accent = tk.Frame(self, bg=BG_HEADER, height=3)
         accent.pack(fill="x", side="top")
-        tk.Frame(accent, bg=GREEN, height=3).pack(side="left", fill="x", relwidth=0.62)
-        tk.Frame(accent, bg=RED, height=3).pack(side="left", fill="x", relwidth=0.16)
-        tk.Frame(accent, bg=GOLD, height=3).pack(side="left", fill="x", relwidth=0.12)
-        tk.Frame(accent, bg=LINE, height=3).pack(side="left", fill="x", relwidth=0.10)
+        accent.pack_propagate(False)
+        for color, left, width in ((GREEN, 0.00, 0.62), (RED, 0.62, 0.16),
+                                   (GOLD, 0.78, 0.12), (LINE, 0.90, 0.10)):
+            tk.Frame(accent, bg=color, height=3).place(relx=left, rely=0.0, relwidth=width, relheight=1.0)
 
         # ---------- Footer (packed before main so it always stays visible) ----------
         footer = tk.Frame(self, bg=BG_HEADER, height=42, highlightthickness=1, highlightbackground=LINE)

@@ -337,6 +337,9 @@ build_exe.bat                 :: PyInstaller → dist\XCSE\XCSE.exe (one-folder 
 build_windows_installer.bat   :: PyInstaller + Inno Setup → Output\XCSE_v24.0.1_Setup.exe
 ```
 
+- Entry point: `run_xcse.py` (absolute imports; the frozen app starts here). Do not use
+  `xbox_save_editor\__main__.py` as the PyInstaller entry script: package-relative imports
+  fail in the frozen app.
 - Spec: `XCSE.spec` (hidden imports for all `xbox_save_editor.nms_cloud` modules, data files
   for the PowerShell broker scripts, license, icon, logo and title metadata; windowed mode;
   `assets\xcse.ico`; `version_info.txt`).
@@ -378,6 +381,7 @@ tools/make_icon.py           regenerates assets/xcse.ico and assets/xcse_logo.pn
 assets/                      application icon and logo
 installer/XCSE.iss           Inno Setup 6 installer script
 XCSE.spec, version_info.txt  PyInstaller spec and Windows version metadata
+run_xcse.py                  entry script for the frozen EXE (absolute imports)
 build_exe.bat, build_windows_installer.bat, run_windows.bat
 cloud_backend_reference/, reference_sources/   original reference files (historical, not imported)
 README.md, CHANGELOG.md, TESTING_REPORT.md, WINDOWS_BUILD_README.md
