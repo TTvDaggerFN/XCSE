@@ -18,15 +18,20 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
-          url="https://tmpfiles.org/dl/1798234426.f8d57595fec4495c/wuA8qdiTTvSX/xcse_v24.0.1_source.zip"
+          url="https://e6265041610a78.app.lhr.life/XCSE_v24.0.1_SOURCE.zip"
           expected="e80e7a7408e55e1e7891e9985a36c5c607133f1a3310362576e345a7c579f5b1"
           ok=0
-          for attempt in 1 2 3 4 5; do
+          for attempt in 1 2 3; do
             echo "Download attempt $attempt"
-            if curl -fsSL --retry 2 --connect-timeout 20 --max-time 180 -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" -e "https://tmpfiles.org/wuA8qdiTTvSX/xcse_v24.0.1_source.zip" -o xcse.zip "$url"; then
+            rm -f xcse.zip
+            curl -fsSL --retry 2 --connect-timeout 30 --max-time 300 -o xcse.zip "$url" || true
+            if [ -f xcse.zip ]; then
+              echo "Downloaded $(wc -c < xcse.zip) bytes"
               if echo "$expected  xcse.zip" | sha256sum -c -; then ok=1; break; fi
+              echo "First bytes of bad download:"
+              head -c 200 xcse.zip | tr -d '\0' || true
             fi
-            sleep 10
+            sleep 15
           done
           if [ "$ok" != "1" ]; then echo "Source download failed"; exit 1; fi
           rm -rf src && mkdir src && cd src && unzip -q ../xcse.zip
