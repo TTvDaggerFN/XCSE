@@ -1,0 +1,9 @@
+{
+  "name": "No Man's Sky",
+  "title_id": "964706972",
+  "scid": "29070100-b936-489a-bce8-b9af3980429c",
+  "pfn": "",
+  "source": "Public sources: nms-save-vault Xbox folder name; DBox title list",
+  "verified_at": "",
+  "notes": "PFN is read at run time. This file does not enable cloud writes."
+}

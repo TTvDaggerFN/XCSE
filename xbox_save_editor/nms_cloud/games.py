@@ -1,0 +1,87 @@
+"""The games the cloud tool knows. One is active at a time, and the broker only reaches that game's storage."""
+import json
+import os
+import re
+import uuid
+from pathlib import Path
+
+from ..core import APPDATA
+from . import common, discovery, native_bridge
+
+SCRIPTS = Path(__file__).parent / "windows"
+FILE = APPDATA / "games.json"
+NMS = {"name": "No Man's Sky", "title_id": "964706972", "scid": "29070100-b936-489a-bce8-b9af3980429c", "pfn": ""}
+
+
+def clean(game):
+    """A checked copy of a game record. Raises ValueError with what is wrong."""
+    g = {k: str(game.get(k) or "").strip() for k in ("name", "title_id", "scid", "pfn")}
+    if not g["name"]:
+        raise ValueError("A game name is required.")
+    if not re.fullmatch(r"[0-9]{1,10}", g["title_id"]) or not int(g["title_id"]):
+        raise ValueError("The Title ID must be a decimal number.")
+    g["scid"] = str(uuid.UUID(g["scid"]))
+    if not int(uuid.UUID(g["scid"])):
+        raise ValueError("The SCID cannot be all zeros.")
+    if g["pfn"] and not re.fullmatch(r"[A-Za-z0-9.\-]+_[A-Za-z0-9]+", g["pfn"]):
+        raise ValueError("That package family name is not valid.")
+    return g
+
+
+def load():
+    games = [NMS]
+    try:
+        saved = json.loads(FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return games
+    for item in saved if isinstance(saved, list) else []:
+        try:
+            g = clean(item)
+        except (ValueError, AttributeError):
+            continue
+        if g["title_id"] != NMS["title_id"]:
+            games.append(g)
+    return games
+
+
+def add(game):
+    game = clean(game)
+    others = [g for g in load()[1:] if g["title_id"] != game["title_id"]]
+    FILE.parent.mkdir(parents=True, exist_ok=True)
+    temp = FILE.with_suffix(".tmp")
+    temp.write_text(json.dumps(others + [game], indent=2), encoding="utf-8")
+    os.replace(temp, FILE)
+    return game
+
+
+def by_title(title_id):
+    game = next((g for g in load() if g["title_id"] == str(title_id)), None)
+    if not game:
+        raise ValueError("Add this game (Title ID %s) to the app first." % title_id)
+    return game
+
+
+def activate(game):
+    """Points discovery, the target check and the broker at this game."""
+    game = clean(game)
+    for module in (common, discovery):
+        module.GTA6_TITLE_ID = game["title_id"]
+        module.GTA6_SCID = game["scid"]
+        module.GTA6_SCID_SUFFIX = game["scid"]      # the whole SCID must match
+        module.GTA6_NAME = game["name"]
+        module.GTA6_PFN = game["pfn"]
+    return game
+
+
+def search(out_root, text, log):
+    """Games in the signed-in account's Xbox history whose name contains text."""
+    broker = native_bridge.start(None, data_dir=Path(out_root) / "xbox-cloud", scripts_dir=SCRIPTS, log=log)
+    try:
+        url = discovery.history_url(broker.state["xuid"]) + "?maxItems=1000"
+        titles = discovery.ask(broker, url)["titles"]
+    finally:
+        broker.close()
+    wanted = text.strip().casefold()
+    return [{"name": str(t.get("name") or ""), "title_id": str(t.get("titleId") or ""),
+             "scid": str(t.get("serviceConfigId") or t.get("scid") or ""), "pfn": str(t.get("pfn") or "")}
+            for t in titles if isinstance(t, dict) and wanted in str(t.get("name") or "").casefold()]

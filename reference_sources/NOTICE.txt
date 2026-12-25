@@ -1,0 +1,1 @@
+These are the original supporting files supplied by the user. They are preserved for reference and are not imported by the v3 app. The native broker is explicitly GTA VI-restricted; the supplied upload engine also enforces GTA VI. Do not remove title/account protections or assume the protocol works for No Man's Sky without a verified NMS-specific implementation.

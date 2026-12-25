@@ -1,0 +1,2315 @@
+"""XCSE - Xbox Cloud Save Editor desktop interface (Tkinter).
+
+Graphite background, Xbox-inspired green, aggressive red actions, metallic gold
+branding, a custom glitch emblem drawn on a canvas and the Dagger Development
+Team copyright. Version 24.0.1.
+"""
+from __future__ import annotations
+
+import datetime
+import json
+import os
+import subprocess
+import threading
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, messagebox, simpledialog, ttk
+
+from . import (APP_COPYRIGHT, APP_NAME, APP_PUBLISHER, APP_SHORT_NAME, APP_TAGLINE,
+               APP_VERSION)
+from .app_logging import get_logger, log_event, redact
+from .cloud_sync import (describe_error, inspect_cloud_backend, sync_checklist, validate_target)
+from .core import (BackupError, backup_store, export_store_zip, human_size, list_backups, load_settings,
+                   recover_interrupted_operations, restore_backup, save_settings, scan_local_saves,
+                   verify_backup)
+from .json_editor import (JsonValidationError, changed_line_numbers, compare_texts, compact_json_text,
+                          find_matches, format_json_text, load_json, parse_json_text, replace_all,
+                          safe_save_json_text, tree_rows, validate_json_text)
+
+# --------------------------------------------------------------------------- #
+# Brand theme
+# --------------------------------------------------------------------------- #
+BG = "#080a0d"
+BG_HEADER = "#0b1116"
+PANEL = "#111820"
+PANEL2 = "#18232e"
+PANEL3 = "#20303d"
+FG = "#f2f5f7"
+MUTED = "#93a3b1"
+FAINT = "#5d6e7c"
+GREEN = "#77ef9a"
+GREEN_DARK = "#1c4029"
+GREEN_HOVER = "#27593a"
+RED = "#e12d39"
+RED_HOVER = "#fa4651"
+RED_DARK = "#7d1a22"
+GOLD = "#e0b64c"
+GOLD_DARK = "#3a2f14"
+CYAN = "#55c8ff"
+LINE = "#22303c"
+WHITE = "#ffffff"
+
+UI_FONT = "Segoe UI" if os.name == "nt" else "Helvetica"
+MONO_FONT = "Consolas" if os.name == "nt" else "Courier"
+
+APP_TITLE = f"{APP_NAME}  \u2022  v{APP_VERSION}"
+
+
+def _font(size: int = 10, bold: bool = False) -> tuple:
+    return (UI_FONT, size, "bold" if bold else "normal")
+
+
+def _mono(size: int = 10) -> tuple:
+    return (MONO_FONT, size)
+
+
+class App(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title(APP_TITLE)
+        self.geometry("1360x880")
+        self.minsize(1120, 720)
+        self.configure(bg=BG)
+        self._logger = get_logger()
+        self.settings = load_settings()
+
+        self.entries: list[dict] = []
+        self.all_entries: list[dict] = []
+        self.backups: list[dict] = []
+        self.selected_file: Path | None = None
+        self.current_baseline = ""
+        self._editor_after = None
+        self._editor_dirty = False
+        self._editor_find_matches: list[dict] = []
+        self._editor_find_pos = -1
+        self.cloud_busy = False
+        self.games: list[dict] = []
+        self.nms_report = None
+        self.nms_scan_folder: Path | None = None
+        self.settlement_report = None
+        self.settlement_folder: Path | None = None
+        self._busy_count = 0
+        self._active_page = ""
+        self._anim_after = None
+        self._glitch_phase = 0
+        self._alive = True
+
+        self._style()
+        self._build()
+        self._show_page("dashboard")
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.report_callback_exception = self._tk_error
+
+        self.log(f"Welcome to {APP_NAME} v{APP_VERSION}. {APP_TAGLINE}.")
+        self._startup_recovery()
+        self._refresh_cloud_status()
+        self.after(120, self._initial_load)
+        self._animate_logo()
+
+    # ------------------------------------------------------------------ #
+    # Infrastructure
+    # ------------------------------------------------------------------ #
+    def _tk_error(self, exc_type, exc_value, exc_tb):
+        text = redact(f"Unexpected interface error: {exc_type.__name__}: {exc_value}")
+        log_event(text, name="xcse.gui")
+        try:
+            self.log(text, "error")
+            messagebox.showerror("Unexpected error", text, parent=self)
+        except tk.TclError:
+            pass
+
+    def _startup_recovery(self):
+        try:
+            messages = recover_interrupted_operations(Path(self.settings["backup_dir"]))
+            for message in messages:
+                self.log(message, "warn")
+        except Exception as exc:
+            log_event(f"Startup recovery check failed: {exc}", name="xcse.gui")
+
+    def _initial_load(self):
+        self.load_games()
+        self.refresh_saves()
+
+    def _style(self):
+        s = ttk.Style(self)
+        try:
+            s.theme_use("clam")
+        except tk.TclError:
+            pass
+        s.configure("Treeview", background=PANEL, fieldbackground=PANEL, foreground=FG,
+                    rowheight=30, borderwidth=0, font=_font(10))
+        s.configure("Treeview.Heading", background=PANEL3, foreground=GREEN,
+                    font=_font(9, True), relief="flat", padding=(9, 7))
+        s.map("Treeview", background=[("selected", "#245137")], foreground=[("selected", WHITE)])
+        s.configure("TCombobox", fieldbackground=PANEL, background=PANEL2, foreground=FG,
+                    arrowcolor=GREEN, padding=6, bordercolor=LINE, lightcolor=PANEL2, darkcolor=PANEL2)
+        s.map("TCombobox", fieldbackground=[("readonly", PANEL)], foreground=[("readonly", FG)],
+              selectbackground=[("readonly", PANEL)], selectforeground=[("readonly", FG)],
+              bordercolor=[("focus", GREEN)])
+        s.configure("Vertical.TScrollbar", background=PANEL2, troughcolor=BG, arrowcolor=GREEN,
+                    bordercolor=BG, lightcolor=PANEL2, darkcolor=PANEL2)
+        s.configure("Horizontal.TScrollbar", background=PANEL2, troughcolor=BG, arrowcolor=GREEN,
+                    bordercolor=BG, lightcolor=PANEL2, darkcolor=PANEL2)
+        s.configure("Green.Horizontal.TProgressbar", troughcolor=PANEL, background=GREEN,
+                    bordercolor=LINE, lightcolor=GREEN, darkcolor=GREEN, thickness=6)
+        self.option_add("*TCombobox*Listbox.background", PANEL)
+        self.option_add("*TCombobox*Listbox.foreground", FG)
+        self.option_add("*TCombobox*Listbox.selectBackground", GREEN_DARK)
+        self.option_add("*TCombobox*Listbox.selectForeground", WHITE)
+        self.option_add("*TCombobox*Listbox.font", _font(10))
+
+    def _draw_icon(self, canvas: tk.Canvas, name: str, color: str, bg: str):
+        canvas.delete("all")
+        canvas.configure(bg=bg)
+        if name == "dashboard":
+            for x, y in ((4, 4), (15, 4), (4, 15), (15, 15)):
+                canvas.create_rectangle(x, y, x + 9, y + 9, outline=color, width=2)
+        elif name == "saves":
+            canvas.create_rectangle(4, 9, 24, 22, outline=color, width=2)
+            canvas.create_line(4, 13, 24, 13, fill=color, width=2)
+            canvas.create_line(9, 6, 19, 6, fill=color, width=2)
+            canvas.create_line(11, 17, 17, 17, fill=color, width=2)
+        elif name == "editor":
+            canvas.create_line(10, 7, 5, 14, 10, 21, fill=color, width=2)
+            canvas.create_line(18, 7, 23, 14, 18, 21, fill=color, width=2)
+            canvas.create_line(15, 6, 13, 22, fill=color, width=2)
+        elif name == "cloud":
+            canvas.create_oval(5, 13, 15, 23, outline=color, width=2)
+            canvas.create_oval(11, 8, 23, 20, outline=color, width=2)
+            canvas.create_oval(2, 15, 11, 23, outline=color, width=2)
+            canvas.create_line(6, 23, 22, 23, fill=color, width=2)
+        elif name == "toolkit":
+            canvas.create_oval(4, 4, 17, 17, outline=color, width=2)
+            canvas.create_line(14, 14, 23, 23, fill=color, width=3)
+            canvas.create_oval(8, 8, 13, 13, outline=color, width=2)
+        elif name == "settlement":
+            canvas.create_polygon(4, 14, 14, 5, 24, 14, fill="", outline=color, width=2)
+            canvas.create_rectangle(7, 14, 21, 24, outline=color, width=2)
+            canvas.create_line(14, 24, 14, 18, fill=color, width=2)
+        else:
+            canvas.create_oval(4, 4, 24, 24, outline=color, width=2)
+
+    def _draw_glitch_logo(self, canvas: tk.Canvas, phase: int = 0):
+        canvas.delete("all")
+        shifts = ((0, 0), (2, 0), (-2, 0), (1, 1), (0, 0), (-1, 0))
+        dx, dy = shifts[phase % len(shifts)]
+        # glitch fragments (move slightly each phase)
+        canvas.create_rectangle(4 + dx, 17, 40 + dx, 21, fill=RED, outline="")
+        canvas.create_rectangle(18 - dx, 24, 58 - dx, 28, fill=GREEN, outline="")
+        canvas.create_rectangle(8, 66 + dy, 50, 70 + dy, fill=GOLD, outline="")
+        canvas.create_rectangle(38, 10 - dy, 66, 14 - dy, fill=CYAN, outline="")
+        canvas.create_rectangle(0, 38 + dx, 9, 42 + dx, fill=RED, outline="")
+        canvas.create_rectangle(63, 46, 76, 50, fill=GREEN, outline="")
+        # emblem: dark orb, green rim, white X
+        canvas.create_oval(12, 12, 64, 64, fill="#0f2a1c", outline=GREEN, width=2)
+        canvas.create_arc(19, 19, 57, 57, start=205, extent=130, style="arc", outline="#f4fff6", width=3)
+        canvas.create_arc(19, 19, 57, 57, start=25, extent=130, style="arc", outline="#f4fff6", width=3)
+        canvas.create_line(22, 23, 38, 40, 54, 23, fill="#f4fff6", width=3, smooth=True)
+        canvas.create_line(22, 53, 38, 38, 54, 53, fill="#f4fff6", width=3, smooth=True)
+        canvas.create_rectangle(28, 7, 44, 10, fill=GOLD, outline="")
+
+    def _animate_logo(self):
+        if not self._alive:
+            return
+        try:
+            self._glitch_phase = (self._glitch_phase + 4) % 6
+            if hasattr(self, "logo_canvas"):
+                self._draw_glitch_logo(self.logo_canvas, self._glitch_phase)
+            self._anim_after = self.after(1400, self._animate_logo)
+        except tk.TclError:
+            pass
+
+    def _button(self, parent, label, command, *, primary=False, tone=None, padx=14, pady=8, font_size=9):
+        if tone is None:
+            tone = "primary" if primary else "default"
+        palette = {
+            "primary": (RED, RED_HOVER, WHITE, RED_DARK),
+            "default": (PANEL2, PANEL3, FG, LINE),
+            "success": (GREEN_DARK, GREEN_HOVER, GREEN, "#2c6a45"),
+            "gold": (GOLD_DARK, "#54431a", GOLD, "#6a5722"),
+            "danger": (RED_DARK, RED, WHITE, RED),
+            "ghost": (BG, PANEL2, MUTED, BG),
+        }[tone]
+        normal, hover, fg, border = palette
+        b = tk.Button(parent, text=label, command=command, bg=normal, fg=fg,
+                      activebackground=hover, activeforeground=WHITE, relief="flat", bd=0,
+                      padx=padx, pady=pady, cursor="hand2", font=_font(font_size, True),
+                      highlightthickness=1, highlightbackground=border, highlightcolor=border,
+                      disabledforeground=FAINT)
+        b.bind("<Enter>", lambda _e, w=b, c=hover: w.configure(bg=c) if str(w["state"]) != "disabled" else None)
+        b.bind("<Leave>", lambda _e, w=b, c=normal: w.configure(bg=c) if str(w["state"]) != "disabled" else None)
+        return b
+
+    def _entry(self, parent, textvariable=None, width=30, **kw):
+        return tk.Entry(parent, textvariable=textvariable, width=width, bg=PANEL, fg=FG,
+                        insertbackground=GREEN, relief="flat", highlightthickness=1,
+                        highlightbackground=LINE, highlightcolor=GREEN, font=_font(10), **kw)
+
+    def _scrolled_text(self, parent, *, height=14, mono=True, **kw):
+        frame = tk.Frame(parent, bg=BG)
+        text = tk.Text(frame, height=height, bg="#0a0f0c" if mono else PANEL, fg="#e2f0e6" if mono else FG,
+                       insertbackground=GREEN, selectbackground="#245137", selectforeground=WHITE,
+                       relief="flat", highlightthickness=1, highlightbackground=LINE,
+                       font=_mono(9) if mono else _font(9), wrap=kw.pop("wrap", "word"),
+                       padx=8, pady=6, **kw)
+        sb = ttk.Scrollbar(frame, orient="vertical", command=text.yview)
+        text.configure(yscrollcommand=sb.set)
+        text.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        return frame, text
+
+    def _page_header(self, parent, title, subtitle):
+        head = tk.Frame(parent, bg=BG)
+        head.pack(fill="x", pady=(0, 10))
+        tk.Label(head, text=title, bg=BG, fg=FG, font=_font(19, True)).pack(anchor="w")
+        tk.Label(head, text=subtitle, bg=BG, fg=MUTED, font=_font(10), justify="left",
+                 wraplength=1000).pack(anchor="w", pady=(2, 0))
+        tk.Frame(head, bg=GREEN, height=2, width=120).pack(anchor="w", pady=(8, 0))
+        return head
+
+    # ------------------------------------------------------------------ #
+    # Main window layout
+    # ------------------------------------------------------------------ #
+    def _build(self):
+        # ---------- Header ----------
+        header = tk.Frame(self, bg=BG_HEADER, height=92, highlightthickness=0)
+        header.pack(fill="x", side="top")
+        header.pack_propagate(False)
+        self.logo_canvas = tk.Canvas(header, width=86, height=76, bg=BG_HEADER, highlightthickness=0)
+        self.logo_canvas.pack(side="left", padx=(22, 10), pady=8)
+        self._draw_glitch_logo(self.logo_canvas, 0)
+
+        brand = tk.Frame(header, bg=BG_HEADER)
+        brand.pack(side="left", fill="y", pady=14)
+        tk.Label(brand, text=APP_SHORT_NAME, bg=BG_HEADER, fg=FG, font=_font(26, True)).pack(anchor="w")
+        tk.Label(brand, text="XBOX CLOUD SAVE EDITOR", bg=BG_HEADER, fg=GREEN,
+                 font=_font(9, True)).pack(anchor="w", pady=(0, 2))
+        tk.Label(brand, text=APP_TAGLINE, bg=BG_HEADER, fg=MUTED, font=_font(8)).pack(anchor="w")
+
+        right = tk.Frame(header, bg=BG_HEADER)
+        right.pack(side="right", padx=22, pady=14)
+        badges = tk.Frame(right, bg=BG_HEADER)
+        badges.pack(anchor="e")
+        tk.Label(badges, text=f"VERSION {APP_VERSION}", bg=GREEN_DARK, fg=GREEN, font=_font(11, True),
+                 padx=12, pady=5, highlightthickness=1, highlightbackground=GREEN).pack(side="left", padx=(0, 8))
+        tk.Label(badges, text="CLOUD: EXPERIMENTAL", bg=GOLD_DARK, fg=GOLD, font=_font(8, True),
+                 padx=10, pady=5, highlightthickness=1, highlightbackground=GOLD).pack(side="left")
+        tk.Label(right, text=f"{APP_PUBLISHER}   \u2022   {APP_COPYRIGHT}", bg=BG_HEADER, fg=MUTED,
+                 font=_font(9)).pack(anchor="e", pady=(8, 0))
+
+        accent = tk.Frame(self, bg=BG_HEADER, height=3)
+        accent.pack(fill="x", side="top")
+        tk.Frame(accent, bg=GREEN, height=3).pack(side="left", fill="x", relwidth=0.62)
+        tk.Frame(accent, bg=RED, height=3).pack(side="left", fill="x", relwidth=0.16)
+        tk.Frame(accent, bg=GOLD, height=3).pack(side="left", fill="x", relwidth=0.12)
+        tk.Frame(accent, bg=LINE, height=3).pack(side="left", fill="x", relwidth=0.10)
+
+        # ---------- Footer (packed before main so it always stays visible) ----------
+        footer = tk.Frame(self, bg=BG_HEADER, height=42, highlightthickness=1, highlightbackground=LINE)
+        footer.pack(fill="x", side="bottom")
+        footer.pack_propagate(False)
+        self.status_dot = tk.Canvas(footer, width=12, height=12, bg=BG_HEADER, highlightthickness=0)
+        self.status_dot.pack(side="left", padx=(16, 6), pady=14)
+        self._dot = self.status_dot.create_oval(1, 1, 11, 11, fill=GREEN, outline="")
+        self.status = tk.StringVar(value="READY")
+        tk.Label(footer, textvariable=self.status, bg=BG_HEADER, fg=GREEN, font=_font(9, True),
+                 anchor="w").pack(side="left", padx=(0, 12))
+        self.progress = ttk.Progressbar(footer, style="Green.Horizontal.TProgressbar", mode="indeterminate", length=150)
+        self.progress.pack(side="left", padx=8, pady=16)
+        self._button(footer, "OPEN BACKUP FOLDER", self.open_backup_folder, tone="ghost", padx=10, pady=5, font_size=8).pack(side="right", padx=14, pady=6)
+        self._button(footer, "ABOUT", self.show_about, tone="ghost", padx=10, pady=5, font_size=8).pack(side="right", padx=2, pady=6)
+        tk.Label(footer, text=f"v{APP_VERSION}   \u2022   {APP_COPYRIGHT}", bg=BG_HEADER, fg=GOLD,
+                 font=_font(9, True)).pack(side="right", padx=14)
+
+        # ---------- Main area: sidebar + pages ----------
+        main = tk.Frame(self, bg=BG)
+        main.pack(fill="both", expand=True)
+        sidebar = tk.Frame(main, bg=BG_HEADER, width=220, highlightthickness=0)
+        sidebar.pack(side="left", fill="y")
+        sidebar.pack_propagate(False)
+        tk.Label(sidebar, text="NAVIGATION", bg=BG_HEADER, fg=FAINT, font=_font(8, True)).pack(anchor="w", padx=18, pady=(18, 8))
+        self.nav_items: dict[str, dict] = {}
+        nav_defs = [
+            ("dashboard", "Dashboard", "Overview and activity", "dashboard"),
+            ("saves", "Save Library", "Backup, verify, restore", "saves"),
+            ("editor", "Built-in Editor", "JSON workspace", "editor"),
+            ("sync", "Xbox Cloud Sync", "Download and upload", "cloud"),
+            ("nms", "NMS Toolkit", "NMSE hand-off and scans", "toolkit"),
+            ("settlement", "Settlement Recovery", "Ownership repair", "settlement"),
+        ]
+        for key, label, sub, icon in nav_defs:
+            self._nav_item(sidebar, key, label, sub, icon)
+        tk.Frame(sidebar, bg=LINE, height=1).pack(fill="x", padx=16, pady=14)
+        tk.Label(sidebar, text="XCSE keeps a SHA-256 verified backup\nbefore it changes or restores a save.",
+                 bg=BG_HEADER, fg=FAINT, font=_font(8), justify="left").pack(anchor="w", padx=18)
+        tk.Label(sidebar, text=f"{APP_PUBLISHER}\n{APP_COPYRIGHT}", bg=BG_HEADER, fg=GOLD,
+                 font=_font(8, True), justify="left").pack(side="bottom", anchor="w", padx=18, pady=16)
+
+        self.content = tk.Frame(main, bg=BG)
+        self.content.pack(side="left", fill="both", expand=True, padx=20, pady=14)
+        self.content.grid_rowconfigure(0, weight=1)
+        self.content.grid_columnconfigure(0, weight=1)
+
+        self.pages: dict[str, tk.Frame] = {}
+        for key in ("dashboard", "saves", "editor", "sync", "nms", "settlement"):
+            page = tk.Frame(self.content, bg=BG)
+            page.grid(row=0, column=0, sticky="nsew")
+            self.pages[key] = page
+        self._build_dashboard(self.pages["dashboard"])
+        self._build_saves(self.pages["saves"])
+        self._build_editor(self.pages["editor"])
+        self._build_sync(self.pages["sync"])
+        self._build_nms(self.pages["nms"])
+        self._build_settlement(self.pages["settlement"])
+
+    def _nav_item(self, parent, key, label, sub, icon):
+        item = tk.Frame(parent, bg=BG_HEADER, cursor="hand2")
+        item.pack(fill="x", padx=10, pady=3)
+        stripe = tk.Frame(item, bg=BG_HEADER, width=3)
+        stripe.pack(side="left", fill="y")
+        canvas = tk.Canvas(item, width=28, height=28, bg=BG_HEADER, highlightthickness=0)
+        canvas.pack(side="left", padx=(12, 10), pady=8)
+        text = tk.Frame(item, bg=BG_HEADER)
+        text.pack(side="left", fill="x", expand=True, pady=6)
+        title = tk.Label(text, text=label, bg=BG_HEADER, fg=MUTED, font=_font(10, True), anchor="w")
+        title.pack(anchor="w")
+        subtitle = tk.Label(text, text=sub, bg=BG_HEADER, fg=FAINT, font=_font(8), anchor="w")
+        subtitle.pack(anchor="w")
+        widgets = (item, stripe, canvas, text, title, subtitle)
+
+        def paint(bg, fg, sub_fg, stripe_color, icon_color):
+            for w in (item, canvas, text, title, subtitle):
+                w.configure(bg=bg)
+            title.configure(fg=fg)
+            subtitle.configure(fg=sub_fg)
+            stripe.configure(bg=stripe_color)
+            self._draw_icon(canvas, icon, icon_color, bg)
+
+        def enter(_e=None):
+            if self._active_page != key:
+                paint(PANEL, FG, MUTED, GREEN, GREEN)
+
+        def leave(_e=None):
+            if self._active_page != key:
+                paint(BG_HEADER, MUTED, FAINT, BG_HEADER, GREEN)
+
+        def click(_e=None):
+            self._show_page(key)
+
+        for w in widgets:
+            w.bind("<Button-1>", click)
+            w.bind("<Enter>", enter)
+            w.bind("<Leave>", leave)
+        self.nav_items[key] = {"paint": paint, "widgets": widgets}
+
+    def _show_page(self, key):
+        self._active_page = key
+        for name, nav in self.nav_items.items():
+            if name == key:
+                nav["paint"]("#132019", GREEN, MUTED, GOLD, GREEN)
+            else:
+                nav["paint"](BG_HEADER, MUTED, FAINT, BG_HEADER, GREEN)
+        self.pages[key].tkraise()
+        if key == "dashboard":
+            self._refresh_dashboard()
+
+    # ------------------------------------------------------------------ #
+    # Dashboard
+    # ------------------------------------------------------------------ #
+    def _build_dashboard(self, page):
+        hero = tk.Frame(page, bg=PANEL, highlightthickness=1, highlightbackground=LINE)
+        hero.pack(fill="x", pady=(0, 12))
+        left = tk.Frame(hero, bg=PANEL)
+        left.pack(side="left", fill="both", expand=True, padx=20, pady=16)
+        tk.Label(left, text="COMMAND DASHBOARD", bg=PANEL, fg=FG, font=_font(20, True)).pack(anchor="w")
+        tk.Label(left, text="Back up Xbox saves, edit decoded JSON safely, hand off to NMSE, and repair stale settlement ownership.",
+                 bg=PANEL, fg=MUTED, font=_font(10), wraplength=760, justify="left").pack(anchor="w", pady=(4, 6))
+        tk.Label(left, text=f"{APP_NAME}   \u2022   Version {APP_VERSION}   \u2022   {APP_PUBLISHER}   \u2022   {APP_COPYRIGHT}",
+                 bg=PANEL, fg=GOLD, font=_font(9, True)).pack(anchor="w")
+        badge = tk.Frame(hero, bg=PANEL)
+        badge.pack(side="right", padx=20, pady=16)
+        tk.Label(badge, text=f"v{APP_VERSION}", bg=BG_HEADER, fg=GREEN, font=_font(22, True),
+                 padx=18, pady=8, highlightthickness=1, highlightbackground=GREEN).pack()
+        tk.Label(badge, text="DAGGER DEVELOPMENT TEAM", bg=PANEL, fg=GOLD, font=_font(8, True)).pack(pady=(6, 0))
+
+        cards = tk.Frame(page, bg=BG)
+        cards.pack(fill="x", pady=(0, 12))
+        card_defs = [
+            ("saves", "LOCAL SAVE PACKAGES", "\u2014", "Not scanned"),
+            ("backups", "VERIFIED BACKUPS", "0", "SHA-256 checked"),
+            ("cloud", "XBOX CLOUD SYNC", "EXPERIMENTAL", "Download / upload"),
+            ("nmse", "NMSE TOOLKIT", "NOT SET", "Executable path"),
+            ("settlement", "SETTLEMENT RECOVERY", "NO SCAN", "Owner diagnostics"),
+        ]
+        self.card_values: dict[str, tk.Label] = {}
+        self.card_subs: dict[str, tk.Label] = {}
+        for col, (key, title, value, sub) in enumerate(card_defs):
+            cards.grid_columnconfigure(col, weight=1, uniform="cards")
+            card = tk.Frame(cards, bg=PANEL, highlightthickness=1, highlightbackground=LINE)
+            card.grid(row=0, column=col, sticky="nsew", padx=(0 if col == 0 else 6, 0 if col == 4 else 6))
+            tk.Frame(card, bg=GREEN, height=2).pack(fill="x")
+            tk.Label(card, text=title, bg=PANEL, fg=MUTED, font=_font(8, True), anchor="w").pack(fill="x", padx=14, pady=(10, 2))
+            value_label = tk.Label(card, text=value, bg=PANEL, fg=GREEN, font=_font(15, True), anchor="w")
+            value_label.pack(fill="x", padx=14)
+            sub_label = tk.Label(card, text=sub, bg=PANEL, fg=FAINT, font=_font(8), anchor="w")
+            sub_label.pack(fill="x", padx=14, pady=(2, 12))
+            self.card_values[key] = value_label
+            self.card_subs[key] = sub_label
+
+        quick = tk.Frame(page, bg=BG)
+        quick.pack(fill="x", pady=(0, 12))
+        tk.Label(quick, text="QUICK ACTIONS", bg=BG, fg=FAINT, font=_font(8, True)).pack(side="left", padx=(0, 10))
+        self._button(quick, "SCAN SAVES", self.refresh_saves, tone="success").pack(side="left", padx=(0, 6))
+        self._button(quick, "BACK UP SELECTED SAVE", self._quick_backup, primary=True).pack(side="left", padx=6)
+        self._button(quick, "INSPECT SETTLEMENTS", lambda: self._show_page("settlement")).pack(side="left", padx=6)
+        self._button(quick, "JSON EDITOR", lambda: self._show_page("editor")).pack(side="left", padx=6)
+        self._button(quick, "REFRESH DASHBOARD", self._refresh_dashboard, tone="ghost").pack(side="right")
+
+        log_head = tk.Frame(page, bg=BG)
+        log_head.pack(fill="x")
+        tk.Label(log_head, text="ACTIVITY LOG", bg=BG, fg=FG, font=_font(11, True)).pack(side="left")
+        tk.Label(log_head, text="  Credentials and tokens are removed before anything is logged.",
+                 bg=BG, fg=FAINT, font=_font(8)).pack(side="left")
+        self._button(log_head, "CLEAR", self._clear_log, tone="ghost", padx=10, pady=4, font_size=8).pack(side="right")
+        frame, self.logbox = self._scrolled_text(page, height=12, mono=True, wrap="word")
+        frame.pack(fill="both", expand=True)
+        self.logbox.configure(state="disabled", undo=False)
+        for tag, color in (("info", "#d7e4ea"), ("ok", GREEN), ("warn", GOLD), ("error", "#ff7d86")):
+            self.logbox.tag_configure(tag, foreground=color)
+
+    def _clear_log(self):
+        self.logbox.configure(state="normal")
+        self.logbox.delete("1.0", "end")
+        self.logbox.configure(state="disabled")
+
+    def _quick_backup(self):
+        self._show_page("saves")
+        if self.tree.selection():
+            self.backup_selected()
+        else:
+            messagebox.showinfo("Save Library", "Select a save package in the list, then click CREATE VERIFIED BACKUP.", parent=self)
+
+    def _refresh_dashboard(self):
+        if not hasattr(self, "card_values"):
+            return
+        self.card_values["saves"].configure(text=str(len(self.all_entries)))
+        self.card_subs["saves"].configure(text="Windows Xbox WGS packages")
+        valid = sum(1 for b in self.backups if b.get("valid"))
+        total = len(self.backups)
+        self.card_values["backups"].configure(text=str(valid), fg=GREEN if valid else FG)
+        self.card_subs["backups"].configure(text=f"{total} in library \u2022 SHA-256 checked")
+        status = inspect_cloud_backend(Path(__file__).resolve().parents[1])
+        if not status["ready"]:
+            self.card_values["cloud"].configure(text="INCOMPLETE", fg=RED)
+        elif not status["windows_available"]:
+            self.card_values["cloud"].configure(text="WINDOWS ONLY", fg=GOLD)
+        else:
+            self.card_values["cloud"].configure(text="EXPERIMENTAL", fg=GOLD)
+        nmse_path = self.settings.get("nmse_executable", "")
+        if nmse_path and Path(nmse_path).is_file():
+            self.card_values["nmse"].configure(text="CONFIGURED", fg=GREEN)
+            self.card_subs["nmse"].configure(text=Path(nmse_path).name)
+        else:
+            self.card_values["nmse"].configure(text="NOT SET", fg=MUTED)
+            self.card_subs["nmse"].configure(text="Locate the NMSE executable")
+        if self.settlement_report:
+            count = len(self.settlement_report.get("settlements", []))
+            issues = len(self.settlement_report.get("diagnostics", []))
+            self.card_values["settlement"].configure(text=f"{count} RECORD(S)", fg=GREEN)
+            self.card_subs["settlement"].configure(text=f"{issues} diagnostic(s) \u2022 preview-only until repair")
+        else:
+            self.card_values["settlement"].configure(text="NO SCAN", fg=MUTED)
+            self.card_subs["settlement"].configure(text="Owner diagnostics")
+
+    # ------------------------------------------------------------------ #
+    # Save Library
+    # ------------------------------------------------------------------ #
+    def _build_saves(self, page):
+        self._page_header(page, "SAVE LIBRARY",
+                          "Find local Windows Xbox save packages, create SHA-256 verified backups, verify them, and restore safely.")
+        top = tk.Frame(page, bg=BG)
+        top.pack(fill="x", pady=(0, 8))
+        tk.Label(top, text="Search:", bg=BG, fg=MUTED, font=_font(10)).pack(side="left", padx=(0, 6))
+        self.save_search = tk.StringVar()
+        entry = self._entry(top, textvariable=self.save_search, width=30)
+        entry.pack(side="left")
+        self.save_search.trace_add("write", lambda *_: self._apply_save_filter())
+        self._button(top, "RESCAN", self.refresh_saves, tone="success", padx=12).pack(side="left", padx=8)
+        self._button(top, "OPEN SAVE LOCATION", self.open_selected, padx=12).pack(side="left", padx=4)
+        self._button(top, "SET BACKUP FOLDER", self.choose_backup, tone="ghost", padx=12).pack(side="right")
+        self._button(top, "CREATE VERIFIED BACKUP", self.backup_selected, primary=True, padx=12).pack(side="right", padx=8)
+
+        tk.Label(page, text="DETECTED LOCAL XBOX SAVE PACKAGES", bg=BG, fg=FAINT, font=_font(8, True)).pack(anchor="w", pady=(4, 4))
+        tree_frame = tk.Frame(page, bg=BG)
+        tree_frame.pack(fill="both", expand=True)
+        cols = ("game", "package", "files", "size", "modified")
+        self.tree = ttk.Treeview(tree_frame, columns=cols, show="headings", selectmode="browse", height=8)
+        for col, title, width, anchor in (
+            ("game", "Game / package", 190, "w"), ("package", "Package identity", 430, "w"),
+            ("files", "Files", 70, "e"), ("size", "Size", 100, "e"), ("modified", "Last modified", 180, "w"),
+        ):
+            self.tree.heading(col, text=title)
+            self.tree.column(col, width=width, anchor=anchor, stretch=(col in ("package", "modified")))
+        sb = ttk.Scrollbar(tree_frame, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=sb.set)
+        self.tree.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        self.tree.bind("<Double-1>", lambda _e: self.open_selected())
+
+        bk_head = tk.Frame(page, bg=BG)
+        bk_head.pack(fill="x", pady=(14, 4))
+        tk.Label(bk_head, text="VERIFIED BACKUP LIBRARY", bg=BG, fg=FG, font=_font(12, True)).pack(side="left")
+        self.backup_folder_label = tk.StringVar(value=str(Path(self.settings["backup_dir"])))
+        tk.Label(bk_head, textvariable=self.backup_folder_label, bg=BG, fg=FAINT, font=_font(8)).pack(side="left", padx=10)
+        self._button(bk_head, "OPEN BACKUP LOCATION", self.open_backup_folder, tone="ghost", padx=10, pady=5, font_size=8).pack(side="right", padx=(6, 0))
+        self._button(bk_head, "EXPORT ZIP", self.export_selected_backup, tone="ghost", padx=10, pady=5, font_size=8).pack(side="right", padx=6)
+        self._button(bk_head, "RESTORE SELECTED", self.restore_selected_backup, primary=True, padx=10, pady=5, font_size=8).pack(side="right", padx=6)
+        self._button(bk_head, "VERIFY SELECTED", self.verify_selected_backup, tone="success", padx=10, pady=5, font_size=8).pack(side="right", padx=6)
+
+        btree_frame = tk.Frame(page, bg=BG)
+        btree_frame.pack(fill="both", expand=True)
+        bcols = ("name", "created", "files", "size", "status")
+        self.backup_tree = ttk.Treeview(btree_frame, columns=bcols, show="headings", selectmode="browse", height=7)
+        for col, title, width, anchor in (
+            ("name", "Backup folder", 300, "w"), ("created", "Created", 180, "w"),
+            ("files", "Files", 60, "e"), ("size", "Size", 90, "e"), ("status", "Verification", 380, "w"),
+        ):
+            self.backup_tree.heading(col, text=title)
+            self.backup_tree.column(col, width=width, anchor=anchor, stretch=(col == "status"))
+        self.backup_tree.tag_configure("bad", foreground="#ff7d86")
+        self.backup_tree.tag_configure("good", foreground=GREEN)
+        bsb = ttk.Scrollbar(btree_frame, orient="vertical", command=self.backup_tree.yview)
+        self.backup_tree.configure(yscrollcommand=bsb.set)
+        self.backup_tree.pack(side="left", fill="both", expand=True)
+        bsb.pack(side="right", fill="y")
+        self.backup_tree.bind("<Double-1>", lambda _e: self.verify_selected_backup())
+
+    def refresh(self):
+        """Backward-compatible name for :meth:`refresh_saves`."""
+        self.refresh_saves()
+
+    def refresh_saves(self):
+        def work():
+            return scan_local_saves(), list_backups(Path(self.settings["backup_dir"]))
+
+        def done(result, error):
+            if error:
+                self.log(f"Save scan failed: {error}", "error")
+                return
+            entries, backups = result
+            self.all_entries = entries
+            self.backups = backups
+            self._apply_save_filter()
+            self._fill_backup_tree()
+            self.backup_folder_label.set(str(Path(self.settings["backup_dir"])))
+            valid = sum(1 for b in backups if b.get("valid"))
+            self.log(f"Scan complete: {len(entries)} local save package(s); {valid}/{len(backups)} backup(s) verified.", "ok")
+            self._refresh_dashboard()
+
+        self._run_task(work, done, "Scanning local saves and backups\u2026")
+
+    def _apply_save_filter(self):
+        needle = self.save_search.get().strip().casefold() if hasattr(self, "save_search") else ""
+        if needle:
+            self.entries = [e for e in self.all_entries
+                            if needle in e["package"].casefold() or needle in e["display"].casefold()]
+        else:
+            self.entries = list(self.all_entries)
+        if not hasattr(self, "tree"):
+            return
+        self.tree.delete(*self.tree.get_children())
+        for i, e in enumerate(self.entries):
+            self.tree.insert("", "end", iid=str(i), values=(
+                e["display"], e["package"], e.get("files", 0), human_size(e["size"]),
+                e["modified"].strftime("%Y-%m-%d %H:%M:%S"),
+            ))
+
+    def _fill_backup_tree(self):
+        self.backup_tree.delete(*self.backup_tree.get_children())
+        for i, b in enumerate(self.backups):
+            created = b.get("created", "")
+            try:
+                created = datetime.datetime.fromisoformat(created).strftime("%Y-%m-%d %H:%M:%S")
+            except (ValueError, TypeError):
+                pass
+            status = "VERIFIED \u2022 SHA-256 OK" if b["valid"] else "INVALID: " + (b.get("error") or "unknown")
+            self.backup_tree.insert("", "end", iid=str(i), tags=("good" if b["valid"] else "bad",), values=(
+                b["name"], created or "\u2014", b["files"], human_size(b["size"]), status,
+            ))
+
+    def selected(self):
+        sel = self.tree.selection()
+        if not sel:
+            messagebox.showinfo("Select a save", "Select a detected save package first.", parent=self)
+            return None
+        return self.entries[int(sel[0])]
+
+    def _selected_backup(self):
+        sel = self.backup_tree.selection()
+        if not sel:
+            messagebox.showinfo("Select a backup", "Select a backup in the library first.", parent=self)
+            return None
+        return self.backups[int(sel[0])]
+
+    def open_selected(self):
+        e = self.selected()
+        if e:
+            self._open_path(Path(e["wgs"]))
+
+    def backup_selected(self):
+        e = self.selected()
+        if not e:
+            return
+        dest = Path(self.settings["backup_dir"])
+        self.log(f"Creating verified backup of {e['package']}\u2026")
+        self._run_task(lambda: backup_store(e["wgs"], dest), lambda result, error: self._backup_done(result, error),
+                       "Creating and verifying backup\u2026")
+
+    def _backup_done(self, folder, error):
+        if error:
+            self.log(f"Backup failed: {error}", "error")
+            messagebox.showerror("Backup failed", redact(error), parent=self)
+            return
+        count = verify_backup(folder)
+        self.log(f"Verified backup created: {folder} ({count} files, SHA-256 OK)", "ok")
+        self.refresh_saves()
+
+    def verify_selected_backup(self):
+        b = self._selected_backup()
+        if not b:
+            return
+        try:
+            count = verify_backup(Path(b["folder"]))
+        except BackupError as exc:
+            self.log(f"Backup verification failed for {b['name']}: {exc}", "error")
+            messagebox.showerror("Backup verification failed",
+                                 f"{b['folder']}\n\n{exc}\n\nThis backup is corrupted or incomplete. Do not restore it.", parent=self)
+        else:
+            self.log(f"Backup verified: {b['name']} ({count} files, SHA-256 OK)", "ok")
+            messagebox.showinfo("Backup verified", f"SHA-256 verification passed for {count} file(s).\n\n{b['folder']}", parent=self)
+
+    def restore_selected_backup(self):
+        b = self._selected_backup()
+        if not b:
+            return
+        if not b["valid"]:
+            messagebox.showerror("Backup is not valid",
+                                 "This backup failed verification and cannot be restored.\n\n" + b.get("error", ""), parent=self)
+            return
+        target = b.get("source") or ""
+        destination_text = target or "the original save folder is not recorded; you will choose one"
+        if not messagebox.askyesno(
+            "Restore backup",
+            "Restore this backup?\n\n"
+            f"Backup: {b['folder']}\nFiles: {b['files']} \u2022 SHA-256 verified\n\n"
+            f"Destination: {destination_text}\n\n"
+            "Close the game first. XCSE verifies the backup, makes a safety backup of the current save, "
+            "then swaps the files in. Continue?",
+            parent=self, icon="warning",
+        ):
+            return
+        backup_root = Path(self.settings["backup_dir"])
+        self._run_task(lambda: restore_backup(Path(b["folder"]), backup_root=backup_root,
+                                              log=lambda m: self.after(0, lambda: self.log(str(m)))),
+                       self._restore_done, "Restoring backup\u2026")
+
+    def _restore_done(self, result, error):
+        if error:
+            text = describe_error(error)
+            self.log(f"Restore failed: {error}", "error")
+            messagebox.showerror("Restore failed", f"{text['message']}\n\n{redact(error)}\n\nNo backup was deleted.", parent=self)
+            return
+        self.log(f"Restored {result['files']} file(s) to {result['restored_to']}. Safety backup: {result['safety_backup'] or 'none'}", "ok")
+        messagebox.showinfo("Restore complete",
+                            f"Restored {result['files']} file(s) to:\n{result['restored_to']}\n\n"
+                            f"Safety backup of the previous save:\n{result['safety_backup'] or '(destination was empty)'}\n\n"
+                            "Start the game and check the save before uploading anything.", parent=self)
+        self.refresh_saves()
+
+    def export_selected_backup(self):
+        b = self._selected_backup()
+        if not b:
+            return
+        if not b["valid"]:
+            messagebox.showerror("Backup is not valid", "Only a verified backup can be exported.", parent=self)
+            return
+        path = filedialog.asksaveasfilename(parent=self, title="Export backup as ZIP", defaultextension=".zip",
+                                            initialfile=f"{b['name']}.zip", filetypes=[("ZIP archive", "*.zip")])
+        if not path:
+            return
+        try:
+            export_store_zip(Path(b["folder"]), Path(path))
+        except Exception as exc:
+            messagebox.showerror("Export failed", redact(exc), parent=self)
+            return
+        self.log(f"Backup exported: {path}", "ok")
+        messagebox.showinfo("Backup exported", path, parent=self)
+
+    def choose_backup(self):
+        d = filedialog.askdirectory(parent=self, title="Choose backup folder", initialdir=self.settings["backup_dir"])
+        if d:
+            self.settings["backup_dir"] = d
+            save_settings(self.settings)
+            self.log(f"Backup destination: {d}", "ok")
+            self.refresh_saves()
+
+    def open_backup_folder(self):
+        p = Path(self.settings["backup_dir"])
+        p.mkdir(parents=True, exist_ok=True)
+        self._open_path(p)
+
+    # ------------------------------------------------------------------ #
+    # Built-in JSON Editor
+    # ------------------------------------------------------------------ #
+    def _build_editor(self, page):
+        self._page_header(page, "BUILT-IN JSON EDITOR",
+                          "Syntax-aware formatting, validation, search and replace, tree and raw views, change highlighting, "
+                          "file comparison, and SHA-256 backed saves. Unknown fields are always kept.")
+        bar = tk.Frame(page, bg=BG)
+        bar.pack(fill="x", pady=(0, 6))
+        self._button(bar, "OPEN JSON", self.open_json, primary=True).pack(side="left", padx=(0, 6))
+        self._button(bar, "SAVE VALIDATED", self.save_json_file, tone="success").pack(side="left", padx=4)
+        self._button(bar, "VALIDATE", self.validate_editor).pack(side="left", padx=4)
+        self._button(bar, "FORMAT", self.format_editor).pack(side="left", padx=4)
+        self._button(bar, "COMPACT", self.compact_editor).pack(side="left", padx=4)
+        self._button(bar, "UNDO", lambda: self._undo_redo("edit_undo")).pack(side="left", padx=4)
+        self._button(bar, "REDO", lambda: self._undo_redo("edit_redo")).pack(side="left", padx=4)
+        self._button(bar, "COMPARE WITH FILE\u2026", self.compare_editor_with_file).pack(side="left", padx=4)
+        self.tree_var = tk.BooleanVar(value=True)
+        tk.Checkbutton(bar, text="Tree view", variable=self.tree_var, command=self._toggle_tree,
+                       bg=BG, fg=FG, selectcolor=PANEL, activebackground=BG, activeforeground=FG,
+                       font=_font(9), highlightthickness=0).pack(side="right")
+
+        find_bar = tk.Frame(page, bg=PANEL, highlightthickness=1, highlightbackground=LINE)
+        find_bar.pack(fill="x", pady=(0, 6))
+        tk.Label(find_bar, text="Find:", bg=PANEL, fg=MUTED, font=_font(9)).pack(side="left", padx=(10, 4), pady=6)
+        self.find_var = tk.StringVar()
+        self.replace_var = tk.StringVar()
+        self.regex_var = tk.BooleanVar(value=False)
+        self.case_var = tk.BooleanVar(value=False)
+        self.find_entry = self._entry(find_bar, textvariable=self.find_var, width=24)
+        self.find_entry.pack(side="left", padx=4, pady=6)
+        tk.Label(find_bar, text="Replace:", bg=PANEL, fg=MUTED, font=_font(9)).pack(side="left", padx=(10, 4))
+        self._entry(find_bar, textvariable=self.replace_var, width=24).pack(side="left", padx=4, pady=6)
+        tk.Checkbutton(find_bar, text="Regex", variable=self.regex_var, bg=PANEL, fg=FG, selectcolor=PANEL2,
+                       activebackground=PANEL, activeforeground=FG, font=_font(9), highlightthickness=0).pack(side="left", padx=6)
+        tk.Checkbutton(find_bar, text="Match case", variable=self.case_var, bg=PANEL, fg=FG, selectcolor=PANEL2,
+                       activebackground=PANEL, activeforeground=FG, font=_font(9), highlightthickness=0).pack(side="left", padx=6)
+        self._button(find_bar, "FIND NEXT", self.find_next, tone="success", padx=10, pady=5, font_size=8).pack(side="left", padx=4)
+        self._button(find_bar, "REPLACE ALL", self.replace_all_editor, padx=10, pady=5, font_size=8).pack(side="left", padx=4)
+        self._button(find_bar, "RELOAD", self.reload_editor, tone="ghost", padx=10, pady=5, font_size=8).pack(side="right", padx=8)
+
+        info = tk.Frame(page, bg=BG)
+        info.pack(fill="x", pady=(0, 6))
+        self.file_label = tk.StringVar(value="No file loaded")
+        self.editor_state = tk.StringVar(value="Open a decoded JSON file to begin.")
+        tk.Label(info, textvariable=self.file_label, bg=BG, fg=GOLD, font=_font(9, True), anchor="w").pack(side="left")
+        self.editor_state_label = tk.Label(info, textvariable=self.editor_state, bg=BG, fg=MUTED, font=_font(9), anchor="e")
+        self.editor_state_label.pack(side="right")
+
+        self.editor_body = tk.Frame(page, bg=BG)
+        self.editor_body.pack(fill="both", expand=True)
+        self.editor_body.grid_rowconfigure(0, weight=1)
+        self.editor_body.grid_columnconfigure(0, weight=1, minsize=250)
+        self.editor_body.grid_columnconfigure(1, weight=3, minsize=420)
+
+        self.editor_tree_frame = tk.Frame(self.editor_body, bg=BG)
+        self.editor_tree_frame.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
+        self.editor_tree_frame.grid_rowconfigure(1, weight=1)
+        self.editor_tree_frame.grid_columnconfigure(0, weight=1)
+        tk.Label(self.editor_tree_frame, text="JSON TREE", bg=BG, fg=FAINT, font=_font(8, True)).grid(row=0, column=0, sticky="w", pady=(0, 4))
+        ttree = tk.Frame(self.editor_tree_frame, bg=BG)
+        ttree.grid(row=1, column=0, sticky="nsew")
+        self.json_tree = ttk.Treeview(ttree, columns=("value", "type"), show="tree headings", selectmode="browse")
+        self.json_tree.heading("#0", text="Key / index")
+        self.json_tree.heading("value", text="Value")
+        self.json_tree.heading("type", text="Type")
+        self.json_tree.column("#0", width=200, minwidth=120, stretch=True)
+        self.json_tree.column("value", width=170, minwidth=80, stretch=True)
+        self.json_tree.column("type", width=64, minwidth=50, stretch=False, anchor="center")
+        tsb = ttk.Scrollbar(ttree, orient="vertical", command=self.json_tree.yview)
+        self.json_tree.configure(yscrollcommand=tsb.set)
+        self.json_tree.pack(side="left", fill="both", expand=True)
+        tsb.pack(side="right", fill="y")
+        self.json_tree.bind("<<TreeviewOpen>>", self._expand_tree_node)
+
+        self.editor_text_frame = tk.Frame(self.editor_body, bg=BG)
+        self.editor_text_frame.grid(row=0, column=1, sticky="nsew")
+        self.editor_text_frame.grid_rowconfigure(0, weight=1)
+        self.editor_text_frame.grid_columnconfigure(0, weight=1)
+        self.json_text = tk.Text(self.editor_text_frame, bg="#0a0f0c", fg="#e2f0e6", insertbackground=GREEN,
+                                 selectbackground="#245137", selectforeground=WHITE, font=_mono(10), wrap="none",
+                                 undo=True, maxundo=-1, autoseparators=True, relief="flat", highlightthickness=1,
+                                 highlightbackground=LINE, highlightcolor=GREEN, padx=8, pady=6)
+        ysb = ttk.Scrollbar(self.editor_text_frame, orient="vertical", command=self.json_text.yview)
+        xsb = ttk.Scrollbar(self.editor_text_frame, orient="horizontal", command=self.json_text.xview)
+        self.json_text.configure(yscrollcommand=ysb.set, xscrollcommand=xsb.set)
+        self.json_text.grid(row=0, column=0, sticky="nsew")
+        ysb.grid(row=0, column=1, sticky="ns")
+        xsb.grid(row=1, column=0, sticky="ew")
+        self.json_text.tag_configure("changed", background="#3a2f12", foreground="#ffe08a")
+        self.json_text.tag_configure("find", background="#1f4a31", foreground="#d9ffe6")
+        self.json_text.tag_configure("find_current", background=GOLD, foreground="#111111")
+        self.json_text.tag_configure("error", background="#5a1a20", foreground="#ffd7da")
+        self.json_text.bind("<KeyRelease>", lambda _e: self._schedule_editor_update())
+        self.json_text.bind("<<Paste>>", lambda _e: self._schedule_editor_update(40))
+        self.json_text.bind("<<Cut>>", lambda _e: self._schedule_editor_update(40))
+        self.json_text.bind("<<Undo>>", lambda _e: self._schedule_editor_update(40))
+        self.json_text.bind("<<Redo>>", lambda _e: self._schedule_editor_update(40))
+        self.json_text.bind("<Control-s>", lambda _e: (self.save_json_file(), "break")[1])
+        self.json_text.bind("<Control-f>", lambda _e: (self.find_entry_focus(), "break")[1])
+
+    def find_entry_focus(self):
+        if hasattr(self, "find_entry"):
+            self.find_entry.focus_set()
+            self.find_entry.selection_range(0, "end")
+            self.find_entry.icursor("end")
+
+    def _toggle_tree(self):
+        if self.tree_var.get():
+            self.editor_tree_frame.grid()
+            self.editor_body.grid_columnconfigure(0, weight=1, minsize=250)
+            self._refresh_json_tree()
+        else:
+            self.editor_tree_frame.grid_remove()
+            self.editor_body.grid_columnconfigure(0, weight=0, minsize=0)
+
+    def _expand_tree_node(self, _event=None):
+        # Rows are built up front; expanding just keeps the native control behaviour.
+        return
+
+    def _editor_text(self) -> str:
+        return self.json_text.get("1.0", "end-1c")
+
+    def _schedule_editor_update(self, delay=220):
+        if self._editor_after is not None:
+            try:
+                self.after_cancel(self._editor_after)
+            except tk.TclError:
+                pass
+        self._editor_after = self.after(delay, self._update_editor_state)
+
+    def _update_editor_state(self, refresh_tree=False):
+        self._editor_after = None
+        text = self._editor_text()
+        self.json_text.tag_remove("changed", "1.0", "end")
+        self.json_text.tag_remove("error", "1.0", "end")
+        changed = changed_line_numbers(self.current_baseline, text)
+        for line in changed:
+            self.json_text.tag_add("changed", f"{line}.0", f"{line}.end+1c")
+        ok, message, line, column = validate_json_text(text)
+        line_count = text.count("\n") + 1
+        dirty = text != self.current_baseline
+        self._editor_dirty = dirty and self.selected_file is not None
+        if ok:
+            state = f"VALID JSON \u2022 {line_count} line(s) \u2022 {len(changed)} changed"
+            if dirty:
+                state += " (unsaved)"
+            self.editor_state.set(state)
+            self.editor_state_label.configure(fg=GREEN if not dirty else GOLD)
+        else:
+            self.editor_state.set(f"INVALID: {message}")
+            self.editor_state_label.configure(fg="#ff7d86")
+            if line:
+                self.json_text.tag_add("error", f"{line}.0", f"{line}.end+1c")
+                self.json_text.see(f"{line}.0")
+        if refresh_tree and self.tree_var.get():
+            self._refresh_json_tree()
+
+    def _refresh_json_tree(self):
+        self.json_tree.delete(*self.json_tree.get_children())
+        text = self._editor_text()
+        if not text.strip():
+            return
+        try:
+            value = parse_json_text(text)
+        except JsonValidationError:
+            return
+        rows, truncated = tree_rows(value, max_rows=4000)
+        for row in rows:
+            parent = "" if row["parent"] == "" else row["parent"]
+            try:
+                self.json_tree.insert(parent, "end", iid=row["path"], text=row["key"],
+                                      values=(row["value"], row["type"]), open=row["depth"] < 2)
+            except tk.TclError:
+                continue
+        if truncated:
+            self.json_tree.insert("", "end", iid="__truncated__", text="\u2026 tree display limited to 4000 rows \u2026",
+                                  values=("use the raw JSON view or Compare", "note"))
+
+    def _load_editor_text(self, text: str, path: Path | None):
+        self.json_text.delete("1.0", "end")
+        self.json_text.insert("1.0", text)
+        self.json_text.edit_reset()
+        self.current_baseline = text
+        self.selected_file = path
+        self.file_label.set(str(path) if path else "Untitled (not saved)")
+        self._editor_find_matches = []
+        self._editor_find_pos = -1
+        self.json_text.see("1.0")
+        self._update_editor_state(refresh_tree=True)
+
+    def open_json(self):
+        f = filedialog.askopenfilename(parent=self, title="Open decoded JSON save file",
+                                       initialdir=self.settings.get("last_json_dir", self.settings["backup_dir"]),
+                                       filetypes=[("JSON files", "*.json"), ("All files", "*.*")])
+        if not f:
+            return
+        if self._editor_dirty and not messagebox.askyesno("Discard changes?",
+                                                          "The editor has unsaved changes. Discard them and open another file?",
+                                                          parent=self):
+            return
+        try:
+            raw_text = Path(f).read_text(encoding="utf-8-sig")
+            parse_json_text(raw_text)
+        except (OSError, UnicodeError, JsonValidationError) as exc:
+            messagebox.showerror("Cannot open JSON", f"{f}\n\n{exc}", parent=self)
+            return
+        try:
+            formatted = format_json_text(raw_text)
+        except JsonValidationError as exc:
+            messagebox.showerror("Cannot open JSON", str(exc), parent=self)
+            return
+        self.settings["last_json_dir"] = str(Path(f).parent)
+        save_settings(self.settings)
+        self._load_editor_text(formatted, Path(f))
+        self.log(f"Loaded JSON: {f}", "ok")
+
+    def reload_editor(self):
+        if not self.selected_file:
+            return
+        if self._editor_dirty and not messagebox.askyesno("Reload file?", "Discard unsaved changes and reload from disk?", parent=self):
+            return
+        try:
+            text = format_json_text(Path(self.selected_file).read_text(encoding="utf-8-sig"))
+        except Exception as exc:
+            messagebox.showerror("Reload failed", str(exc), parent=self)
+            return
+        self._load_editor_text(text, self.selected_file)
+        self.log(f"Reloaded: {self.selected_file}")
+
+    def save_json_file(self):
+        if not self.selected_file:
+            f = filedialog.asksaveasfilename(parent=self, title="Save validated JSON as",
+                                             defaultextension=".json", filetypes=[("JSON files", "*.json")])
+            if not f:
+                return
+            self.selected_file = Path(f)
+            self.file_label.set(str(f))
+        text = self._editor_text()
+        backup_root = Path(self.settings["backup_dir"]) / "editor-backups"
+        try:
+            result = safe_save_json_text(self.selected_file, text, backup_root=backup_root)
+        except (JsonValidationError, OSError) as exc:
+            messagebox.showerror("Save rejected", f"JSON was not saved:\n\n{exc}", parent=self)
+            self._update_editor_state()
+            return
+        # Show the exact saved (validated, formatted) text so the baseline is honest.
+        try:
+            saved_text = format_json_text(self.selected_file.read_text(encoding="utf-8-sig"))
+        except Exception:
+            saved_text = text
+        self.json_text.delete("1.0", "end")
+        self.json_text.insert("1.0", saved_text)
+        self.json_text.edit_reset()
+        self.current_baseline = saved_text
+        self._editor_dirty = False
+        self._update_editor_state(refresh_tree=True)
+        backup_text = str(result["backup"]) if result.get("backup") else "none (new file)"
+        self.log(f"Saved valid JSON: {self.selected_file} ({result['bytes']} bytes). Pre-edit backup: {backup_text}", "ok")
+        messagebox.showinfo("Saved", f"JSON validated and saved.\n\n{self.selected_file}\n\nPre-edit backup:\n{backup_text}", parent=self)
+
+    def validate_editor(self):
+        ok, message, line, column = validate_json_text(self._editor_text())
+        self._update_editor_state()
+        if ok:
+            try:
+                value = parse_json_text(self._editor_text())
+                summary = f"Valid JSON. Root type: {type(value).__name__}."
+            except JsonValidationError as exc:
+                messagebox.showerror("JSON validation failed", str(exc), parent=self)
+                return
+            self.log("JSON validation passed: " + summary, "ok")
+            messagebox.showinfo("Valid JSON", summary, parent=self)
+        else:
+            self.log("JSON validation failed: " + message, "error")
+            messagebox.showerror("JSON validation failed", message, parent=self)
+
+    def _replace_editor_text(self, new_text):
+        self.json_text.delete("1.0", "end")
+        self.json_text.insert("1.0", new_text)
+        self.json_text.mark_set("insert", "1.0")
+        self.json_text.edit_separator()
+        self._update_editor_state(refresh_tree=True)
+
+    def format_editor(self):
+        try:
+            self._replace_editor_text(format_json_text(self._editor_text()))
+        except JsonValidationError as exc:
+            messagebox.showerror("Cannot format", f"Fix the JSON first:\n\n{exc}", parent=self)
+            return
+        self.log("Formatted JSON with 2-space indentation.", "ok")
+
+    def compact_editor(self):
+        try:
+            self._replace_editor_text(compact_json_text(self._editor_text()))
+        except JsonValidationError as exc:
+            messagebox.showerror("Cannot compact", f"Fix the JSON first:\n\n{exc}", parent=self)
+            return
+        self.log("Compacted JSON to a single line.", "ok")
+
+    def _undo_redo(self, action):
+        try:
+            getattr(self.json_text, action)()
+        except tk.TclError:
+            return
+        self._update_editor_state(refresh_tree=True)
+
+    def find_next(self):
+        query = self.find_var.get()
+        if not query:
+            return
+        text = self._editor_text()
+        try:
+            matches = find_matches(text, query, case_sensitive=self.case_var.get(), use_regex=self.regex_var.get())
+        except ValueError as exc:
+            messagebox.showerror("Invalid search", str(exc), parent=self)
+            return
+        self.json_text.tag_remove("find", "1.0", "end")
+        self.json_text.tag_remove("find_current", "1.0", "end")
+        if not matches:
+            self._editor_find_matches = []
+            self._editor_find_pos = -1
+            self.editor_state.set("No matches for: " + query)
+            self.editor_state_label.configure(fg=GOLD)
+            return
+        cursor = self.json_text.index("insert")
+        line, col = (int(n) for n in cursor.split("."))
+        lines = text.split("\n")
+        cursor_index = sum(len(l) + 1 for l in lines[:max(line - 1, 0)]) + col
+        self._editor_find_pos = next((i for i, m in enumerate(matches) if m["start"] >= cursor_index), 0)
+        match = matches[self._editor_find_pos]
+        for m in matches:
+            self.json_text.tag_add("find", f"1.0 + {m['start']} chars", f"1.0 + {m['end']} chars")
+        self.json_text.tag_add("find_current", f"1.0 + {match['start']} chars", f"1.0 + {match['end']} chars")
+        self.json_text.mark_set("insert", f"1.0 + {match['start']} chars")
+        self.json_text.see(f"{match['line']}.{max(match['column'] - 1, 0)}")
+        self._editor_find_matches = matches
+        self.editor_state.set(f"Match {self._editor_find_pos + 1} of {len(matches)} \u2022 line {match['line']}, column {match['column']}")
+        self.editor_state_label.configure(fg=GREEN)
+
+    def replace_all_editor(self):
+        find = self.find_var.get()
+        if not find:
+            return
+        try:
+            new_text, count = replace_all(self._editor_text(), find, self.replace_var.get(),
+                                          case_sensitive=self.case_var.get(), use_regex=self.regex_var.get())
+        except ValueError as exc:
+            messagebox.showerror("Invalid search", str(exc), parent=self)
+            return
+        if not count:
+            messagebox.showinfo("Replace", "No matches found.", parent=self)
+            return
+        self._replace_editor_text(new_text)
+        self.log(f"Replaced {count} match(es).", "ok")
+        messagebox.showinfo("Replace", f"Replaced {count} match(es). Review the highlighted changes, then save.", parent=self)
+
+    def compare_editor_with_file(self):
+        other_path = filedialog.askopenfilename(parent=self, title="Compare the editor with another JSON file",
+                                                initialdir=self.settings.get("last_json_dir", self.settings["backup_dir"]),
+                                                filetypes=[("JSON files", "*.json"), ("All files", "*.*")])
+        if not other_path:
+            return
+        try:
+            other_text = Path(other_path).read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeError) as exc:
+            messagebox.showerror("Cannot read file", str(exc), parent=self)
+            return
+        result = compare_texts(self._editor_text(), other_text)
+        self.log("Comparison: " + result["summary"], "ok" if result["identical"] else "warn")
+        body = result["diff"] or "(no differences)"
+        self._show_text_dialog(f"Compare: editor vs {Path(other_path).name}", result["summary"] + "\n\n" + body)
+
+    # ------------------------------------------------------------------ #
+    # Xbox Cloud Sync
+    # ------------------------------------------------------------------ #
+    def _build_sync(self, page):
+        self._page_header(page, "XBOX CLOUD SYNC",
+                          "Xbox account detection, cloud save discovery, download, NMSE hand-off, conflict-checked upload and restore.")
+        warn = tk.Frame(page, bg=GOLD_DARK, highlightthickness=1, highlightbackground=GOLD)
+        warn.pack(fill="x", pady=(0, 10))
+        tk.Label(warn, text="EXPERIMENTAL \u2022 Use a test account and keep independent backups.",
+                 bg=GOLD_DARK, fg=GOLD, font=_font(10, True)).pack(anchor="w", padx=12, pady=(8, 2))
+        self.cloud_status_var = tk.StringVar(value="Checking cloud backend\u2026")
+        tk.Label(warn, textvariable=self.cloud_status_var, bg=GOLD_DARK, fg="#f3e3b5", font=_font(9),
+                 justify="left", wraplength=1000).pack(anchor="w", padx=12, pady=(0, 8))
+
+        picker = tk.Frame(page, bg=BG)
+        picker.pack(fill="x", pady=(0, 4))
+        tk.Label(picker, text="Game:", bg=BG, fg=MUTED, font=_font(10)).pack(side="left", padx=(0, 6))
+        self.game_box = ttk.Combobox(picker, state="readonly", width=42, font=_font(10))
+        self.game_box.pack(side="left")
+        self.game_box.bind("<<ComboboxSelected>>", lambda _e: self.show_game())
+        self._button(picker, "ADD GAME\u2026", self.add_game, padx=12).pack(side="left", padx=8)
+        self._button(picker, "REFRESH STATUS", self._refresh_cloud_status, tone="ghost", padx=12).pack(side="left", padx=4)
+        self.game_ids = tk.StringVar(value="")
+        tk.Label(page, textvariable=self.game_ids, bg=BG, fg=GREEN, font=_mono(9)).pack(anchor="w", pady=(0, 8))
+
+        tk.Label(page, text="CLOUD WORKFLOW", bg=BG, fg=FAINT, font=_font(8, True)).pack(anchor="w")
+        flow = tk.Frame(page, bg=BG)
+        flow.pack(fill="x", pady=(4, 6))
+        self._button(flow, "1. DOWNLOAD", self.download_cloud, primary=True, padx=16, pady=10).pack(side="left", padx=(0, 6))
+        self._button(flow, "2. EXPORT TO NMSE", lambda: self.nmse_action("export"), padx=14, pady=10).pack(side="left", padx=6)
+        self._button(flow, "3. IMPORT FROM NMSE", lambda: self.nmse_action("import"), padx=14, pady=10).pack(side="left", padx=6)
+        self._button(flow, "4. UPLOAD", lambda: self.upload_cloud("edited"), tone="danger", padx=14, pady=10).pack(side="left", padx=6)
+        self._button(flow, "RESTORE ORIGINALS", lambda: self.upload_cloud("restore"), padx=14, pady=10).pack(side="left", padx=6)
+        tk.Label(page, text="Close the game and let it finish syncing first. NMSE buttons are for No Man's Sky; for other games edit "
+                            "files in the download's editable folder. Upload is refused when the cloud save changed since download.",
+                 bg=BG, fg=MUTED, font=_font(9), wraplength=1000, justify="left").pack(anchor="w", pady=(0, 8))
+
+        notes = tk.Frame(page, bg=PANEL, highlightthickness=1, highlightbackground=LINE)
+        notes.pack(fill="x", pady=(0, 10))
+        tk.Label(notes, text="WHAT IS TESTED AND WHAT IS EXPERIMENTAL", bg=PANEL, fg=FG, font=_font(10, True)).pack(anchor="w", padx=12, pady=(8, 2))
+        for line in (
+            "Download: experimental. The original project reports a real-account download worked; this build was not tested against live Xbox services.",
+            "Upload: experimental. Tested against a simulating server only; a real-account upload is not confirmed. Every upload stops on conflict and keeps a before-upload backup.",
+            "SCID and Title ID are checked for No Man's Sky. The package family name is read from Xbox at sign-in. Authentication and conflict protection are never bypassed.",
+        ):
+            tk.Label(notes, text="\u2022 " + line, bg=PANEL, fg=MUTED, font=_font(9), wraplength=1000,
+                     justify="left").pack(anchor="w", padx=14, pady=1)
+        tk.Frame(notes, bg=PANEL, height=8).pack()
+
+        tk.Label(page, text="SAFE SYNC CHECKLIST", bg=BG, fg=FAINT, font=_font(8, True)).pack(anchor="w")
+        checks = tk.Frame(page, bg=BG)
+        checks.pack(fill="x", pady=(4, 8))
+        self.check_vars = []
+        for item in sync_checklist():
+            v = tk.BooleanVar(value=False)
+            self.check_vars.append(v)
+            tk.Checkbutton(checks, text=item, variable=v, bg=BG, fg=FG, selectcolor=PANEL,
+                           activebackground=BG, activeforeground=FG, font=_font(9), anchor="w",
+                           highlightthickness=0, wraplength=980, justify="left").pack(anchor="w", pady=1)
+        row = tk.Frame(page, bg=BG)
+        row.pack(fill="x", pady=(6, 0))
+        self._button(row, "OPEN XBOX APP", lambda: self._open_path("xbox:"), padx=12).pack(side="left", padx=(0, 6))
+        self._button(row, "OPEN GAMING SERVICES SETTINGS", lambda: self._open_path("ms-settings:gaming-gamemode"), padx=12).pack(side="left", padx=6)
+        self._button(row, "RESET CHECKLIST", lambda: [v.set(False) for v in self.check_vars], tone="ghost", padx=12).pack(side="right")
+
+    def _refresh_cloud_status(self):
+        status = inspect_cloud_backend(Path(__file__).resolve().parents[1])
+        if not status["ready"]:
+            text = "Backend incomplete. Missing: " + ", ".join(status["modules_missing"] + status["scripts_missing"])
+        elif not status["windows_available"]:
+            text = "Cloud download and upload need Windows 10/11 with the Xbox app. They are disabled on this system. Diagnostics and local tools still work."
+        else:
+            text = ("Backend ready. SCID " + status["scid"] + " \u2022 Title ID " + status["title_id"] +
+                    ". Conflict protection: ON. Before-upload backup: ON. Upload verification: ON.")
+        self.cloud_status_var.set(text)
+        if hasattr(self, "card_values"):
+            self._refresh_dashboard()
+
+    def load_games(self, title_id=None):
+        from .nms_cloud import games
+        self.games = games.load()
+        self.game_box["values"] = [g["name"] for g in self.games]
+        index = next((i for i, g in enumerate(self.games) if g["title_id"] == title_id), 0)
+        self.game_box.current(index)
+        self.show_game()
+
+    def show_game(self):
+        if not self.games:
+            return
+        index = self.game_box.current()
+        if index < 0:
+            index = 0
+        g = self.games[index]
+        problems = validate_target(g["title_id"], g["scid"])
+        if g["title_id"] == "964706972":
+            check = "SCID / Title ID valid for No Man's Sky" if not problems else "CHECK: " + "; ".join(problems)
+        else:
+            check = "Other game \u2022 experimental"
+        pfn = g.get("pfn") or "read from Xbox at sign-in"
+        self.game_ids.set(f"SCID: {g['scid']}   \u2022   Title ID: {g['title_id']}   \u2022   PFN: {pfn}   \u2022   {check}")
+
+    def _cloud_windows_guard(self, action: str) -> bool:
+        if os.name != "nt":
+            messagebox.showerror("Windows only", f"{action} needs Windows 10/11 and the Xbox app.", parent=self)
+            return False
+        return True
+
+    def add_game(self):
+        if not self._cloud_windows_guard("Adding a game"):
+            return
+        if self.cloud_busy:
+            return
+        text = simpledialog.askstring("Add game", "Part of the game's name (it must be in your Xbox history):", parent=self)
+        if not text or not text.strip():
+            return
+        self.cloud_busy = True
+        self.log("Searching your Xbox game history\u2026")
+        dest = self.settings["backup_dir"]
+
+        def work():
+            from .nms_cloud import games
+            return games.search(dest, text, lambda m: self.after(0, lambda: self.log(str(m))))
+
+        def done(found, error):
+            self.cloud_busy = False
+            if error:
+                info = describe_error(error)
+                messagebox.showerror("Search failed", f"{info['message']}\n\n{info['detail']}", parent=self)
+            elif not found:
+                messagebox.showinfo("No match", "No game in your Xbox history matches that name.", parent=self)
+            else:
+                self.pick_game(found)
+
+        self._run_task(work, done, "Searching Xbox game history\u2026")
+
+    def pick_game(self, found):
+        win = tk.Toplevel(self)
+        win.title("Choose a game")
+        win.configure(bg=BG)
+        win.transient(self)
+        win.geometry("640x420")
+        tk.Label(win, text="Games in your Xbox history", bg=BG, fg=FG, font=_font(13, True)).pack(anchor="w", padx=14, pady=(14, 6))
+        box = tk.Listbox(win, bg=PANEL, fg=FG, selectbackground=GREEN_DARK, selectforeground=WHITE,
+                         font=_mono(10), relief="flat", highlightthickness=1, highlightbackground=LINE)
+        for g in found:
+            box.insert("end", f"{g['name']}  ({g['title_id']})")
+        box.pack(fill="both", expand=True, padx=14, pady=6)
+        box.selection_set(0)
+
+        def choose():
+            if not box.curselection():
+                return
+            game = dict(found[box.curselection()[0]])
+            for key, label in (("scid", "SCID"), ("pfn", "package family name")):
+                if not game.get(key):
+                    value = simpledialog.askstring("Missing value", f"Xbox did not give the {label} for this game. Enter it:", parent=win)
+                    if not value:
+                        return
+                    game[key] = value
+            try:
+                from .nms_cloud import games
+                saved = games.add(game)
+            except ValueError as exc:
+                messagebox.showerror("Not added", str(exc), parent=win)
+                return
+            win.destroy()
+            self.load_games(saved["title_id"])
+            self.log(f"Added game: {saved['name']} (Title ID {saved['title_id']})", "ok")
+
+        self._button(win, "ADD SELECTED GAME", choose, primary=True).pack(pady=(4, 14))
+        win.bind("<Return>", lambda _e: choose())
+        win.grab_set()
+
+    def _download_confirm(self, game, tag):
+        return self._call_ui_sync(lambda: messagebox.askyesno(
+            "Confirm account", f"Download {game['name']} cloud saves for {tag}?\n\n"
+                               "Close the game and let it finish syncing first.", parent=self))
+
+    def download_cloud(self):
+        if not self._cloud_windows_guard("Cloud download"):
+            return
+        if self.cloud_busy:
+            return
+        if not self.games or self.game_box.current() < 0:
+            self.load_games()
+        index = self.game_box.current()
+        game = self.games[index if index >= 0 else 0]
+        dest = Path(self.settings["backup_dir"])
+        self.cloud_busy = True
+        self.log(f"Signing in through the Xbox app for {game['name']}\u2026")
+        log = lambda m: self.after(0, lambda: self.log(str(m)))
+
+        def work():
+            from .nms_cloud.download import download
+            return download(game, dest, lambda tag: self._download_confirm(game, tag), log)
+
+        def done(result, error):
+            self.cloud_busy = False
+            if error:
+                info = describe_error(error)
+                self.log(f"Cloud download failed: {info['code']} {info['detail']}", "error")
+                messagebox.showerror("Cloud download failed", f"{info['message']}\n\n{info['detail']}", parent=self)
+            elif result:
+                folder, count = result
+                self.log(f"Verified cloud download: {folder} ({count} containers)", "ok")
+                messagebox.showinfo("Download complete",
+                                    f"Downloaded {count} cloud container(s).\n\n{folder}\n\n"
+                                    "Use Export to NMSE for No Man's Sky, or edit files in the download's editable folder.", parent=self)
+            else:
+                self.log("Download cancelled.", "warn")
+
+        self._run_task(work, done, "Downloading Xbox cloud saves\u2026")
+
+    def _upload_confirm(self, text):
+        return self._call_ui_sync(lambda: messagebox.askyesno(
+            "Write to Xbox cloud?", text + "\n\nIs the game closed, and do you want to write this?", parent=self,
+            icon="warning"))
+
+    def upload_cloud(self, mode):
+        if not self._cloud_windows_guard("Cloud upload"):
+            return
+        if self.cloud_busy:
+            return
+        root = Path(self.settings["backup_dir"])
+        downloads = root / "xbox-cloud" / "downloads"
+        folder = filedialog.askdirectory(parent=self, title="Choose a download folder", initialdir=downloads)
+        if not folder:
+            return
+        self.cloud_busy = True
+        label = "Upload edited files" if mode == "edited" else "Restore original files"
+        log = lambda m: self.after(0, lambda: self.log(str(m)))
+
+        def work():
+            from .nms_cloud.upload import upload
+            return upload(folder, mode, root, self._upload_confirm, log)
+
+        def done(journal, error):
+            self.cloud_busy = False
+            if error:
+                info = describe_error(error)
+                self.log(f"Cloud upload failed: {info['code']} {info['detail']}", "error")
+                messagebox.showerror("Cloud upload failed",
+                                     f"{info['message']}\n\n{info['detail']}\n\n"
+                                     "Nothing is deleted. Check the upload journal under xbox-cloud/uploads.", parent=self)
+            elif journal:
+                note = "Uploaded and read back from Xbox cloud. Verification passed."
+                if journal.get("lock_release_failed"):
+                    note += " The cloud lock was not released; see the journal."
+                self.log(note, "ok")
+                messagebox.showinfo("Upload verified",
+                                    f"{note}\n\nOutcome: {journal.get('outcome')}\n"
+                                    f"Before-upload backup: {journal.get('before')}\n"
+                                    f"After-upload snapshot: {journal.get('after', 'not made')}", parent=self)
+            else:
+                self.log(f"{label} cancelled.", "warn")
+
+        self._run_task(work, done, f"{label}\u2026")
+
+    # ------------------------------------------------------------------ #
+    # NMSE hand-off (used by Cloud Sync and NMS Toolkit)
+    # ------------------------------------------------------------------ #
+    def _pick_download_folder(self, title="Choose a download folder"):
+        initial = Path(self.settings["backup_dir"]) / "xbox-cloud" / "downloads"
+        return filedialog.askdirectory(parent=self, title=title, initialdir=initial)
+
+    def nmse_action(self, action, folder=None):
+        from .nms_cloud import nmse
+        folder = folder or self._pick_download_folder()
+        if not folder:
+            return
+        try:
+            if action == "export":
+                out = nmse.export(folder)
+                self.log(f"Exported decoded saves for NMSE: {out}", "ok")
+                messagebox.showinfo("Exported for NMSE",
+                                    f"In NMSE, open this folder:\n\n{out}\n\n"
+                                    "Edit and save there, then use Import from NMSE.", parent=self)
+                self._open_path(out)
+            elif action == "compare":
+                report = nmse.compare(folder)
+                text = nmse.render_compare_text(report)
+                self._set_nms_text(text)
+                self._show_text_dialog("Compare original vs modified", text)
+            elif action == "import":
+                report = nmse.compare(folder)
+                if report["missing"]:
+                    messagebox.showerror("Files missing", "These files are missing from the nmse folder:\n\n" +
+                                         "\n".join(report["missing"]), parent=self)
+                    return
+                if report["invalid_json"]:
+                    first = report["invalid_json"][0]
+                    messagebox.showerror("Invalid JSON in NMSE edit",
+                                         f"{first['relative']}\n\n{first['error']}\n\nNothing was imported. Fix the file in NMSE and save again.",
+                                         parent=self)
+                    return
+                if not report["changed"]:
+                    messagebox.showinfo("No changes", "NMSE has not changed any file. Did you save in NMSE?", parent=self)
+                    return
+                lines = [f"{item['relative']}  ({item['original_size']} -> {item['edited_size']} bytes)"
+                         for item in report["files"] if item["changed"]]
+                if not messagebox.askyesno("Import NMSE edits",
+                                           "Import these changed files into the download?\n\n" + "\n".join(lines) +
+                                           "\n\nA timestamped backup of the original files is created first. Continue?",
+                                           parent=self, icon="warning"):
+                    return
+                result = nmse.import_edits_detailed(folder)
+                text = "Imported: " + ", ".join(result["changed"]) + f"\nBackup: {result['backup']}"
+                self._set_nms_text(text)
+                self.log("NMSE edits imported: " + ", ".join(result["changed"]) + f" (backup: {result['backup']})", "ok")
+                messagebox.showinfo("Imported", "Imported:\n" + "\n".join(result["changed"]) +
+                                    f"\n\nEditable-file backup:\n{result['backup']}\n\nNow click Upload and pick the same download.", parent=self)
+        except Exception as exc:
+            self.log(f"NMSE {action} failed: {exc}", "error")
+            messagebox.showerror(f"NMSE {action} failed", redact(exc), parent=self)
+
+    def _set_nms_text(self, text: str):
+        self.nms_text.configure(state="normal")
+        self.nms_text.delete("1.0", "end")
+        self.nms_text.insert("end", text)
+        self.nms_text.configure(state="disabled")
+
+    # ------------------------------------------------------------------ #
+    # No Man's Sky Toolkit
+    # ------------------------------------------------------------------ #
+    def _build_nms(self, page):
+        self._page_header(page, "NO MAN'S SKY TOOLKIT",
+                          "NMSE detection and launch, decoded-save export and import with backups, JSON validation, "
+                          "original-vs-modified comparison, and read-only diagnostics.")
+        row = tk.Frame(page, bg=BG)
+        row.pack(fill="x", pady=(0, 4))
+        self._button(row, "DETECT NMSE", self.detect_nmse_action, tone="success").pack(side="left", padx=(0, 6))
+        self._button(row, "LOCATE NMSE EXECUTABLE\u2026", self.locate_nmse, primary=True).pack(side="left", padx=6)
+        self._button(row, "LAUNCH NMSE", self.launch_nmse).pack(side="left", padx=6)
+        self._button(row, "GET NMSE", lambda: self._open_path("https://github.com/vectorcmdr/NMSE/releases/latest")).pack(side="left", padx=6)
+        self._button(row, "OPEN DOWNLOADS", self.open_nmse_folder, tone="ghost").pack(side="right")
+        self.nmse_path = tk.StringVar(value=self.settings.get("nmse_executable", "") or "NMSE not configured")
+        tk.Label(page, textvariable=self.nmse_path, bg=BG, fg=MUTED, font=_mono(9), anchor="w", wraplength=1000).pack(fill="x", pady=(2, 8))
+
+        tk.Label(page, text="DECODED SAVE WORKFLOW", bg=BG, fg=FAINT, font=_font(8, True)).pack(anchor="w")
+        flow = tk.Frame(page, bg=BG)
+        flow.pack(fill="x", pady=(4, 4))
+        self._button(flow, "EXPORT DECODED SAVES", lambda: self.nmse_action("export"), primary=True).pack(side="left", padx=(0, 6))
+        self._button(flow, "COMPARE ORIGINAL VS MODIFIED", lambda: self.nmse_action("compare")).pack(side="left", padx=6)
+        self._button(flow, "IMPORT EDITED SAVES", lambda: self.nmse_action("import"), tone="success").pack(side="left", padx=6)
+        self._button(flow, "VALIDATE JSON", self.validate_nms_json).pack(side="left", padx=6)
+        flow2 = tk.Frame(page, bg=BG)
+        flow2.pack(fill="x", pady=(2, 8))
+        self._button(flow2, "SCAN DECODED SAVE FOLDER", self.scan_nms_folder, primary=True).pack(side="left", padx=(0, 6))
+        self._button(flow2, "OPEN SCAN FOLDER", self.open_nms_scan_folder).pack(side="left", padx=6)
+        self._button(flow2, "SAVE DIAGNOSTICS REPORT", self.save_nms_report).pack(side="left", padx=6)
+        self.nms_report = None
+        self.nms_scan_folder = None
+        frame, self.nms_text = self._scrolled_text(page, height=16, mono=True, wrap="word")
+        frame.pack(fill="both", expand=True)
+        self.nms_text.configure(state="normal")
+        self.nms_text.insert("end", self._nms_intro_text())
+        self.nms_text.configure(state="disabled")
+
+    def _nms_intro_text(self):
+        return (
+            "WORKFLOW\n"
+            "1. Download a verified Xbox cloud backup in Xbox Cloud Sync.\n"
+            "2. Export decoded saves to the download's nmse folder.\n"
+            "3. Open that folder in NMSE, edit and save.\n"
+            "4. Compare original vs modified, then Import edited saves. A timestamped backup is made first.\n"
+            "5. Validate the JSON or scan the decoded folder with read-only diagnostics.\n"
+            "6. Upload only after you have verified the changes in game.\n\n"
+            "IMPORT SAFETY\n"
+            "Edited files that look like JSON must be valid JSON. Missing or malformed files stop the whole import "
+            "before anything is written. Unmodified files are never rewritten. Unknown fields are preserved.\n\n"
+            "NMSE is a separate project (AGPL-3.0). XCSE launches an installed copy and exchanges files; it does not "
+            "bundle or redistribute NMSE.\n"
+        )
+
+    def locate_nmse(self):
+        path = filedialog.askopenfilename(parent=self, title="Locate No Man's Sky Save Editor (NMSE)",
+                                          initialdir=self.settings.get("nmse_dir", str(Path.home())),
+                                          filetypes=[("Windows applications", "*.exe"), ("All files", "*.*")])
+        if not path:
+            return
+        ok, message = self._validate_nmse_path(path)
+        if not ok:
+            messagebox.showerror("Invalid NMSE executable", message, parent=self)
+            return
+        self.settings["nmse_executable"] = path
+        self.settings["nmse_dir"] = str(Path(path).parent)
+        save_settings(self.settings)
+        self.nmse_path.set(path)
+        self.log(f"NMSE executable configured: {path}", "ok")
+        if "does not contain" in message:
+            messagebox.showwarning("Check the file", message, parent=self)
+        self._refresh_dashboard()
+
+    @staticmethod
+    def _validate_nmse_path(path):
+        from .nms_cloud import nmse
+        return nmse.validate_executable(path)
+
+    def detect_nmse_action(self):
+        from .nms_cloud import nmse
+        extra = [self.settings.get("nmse_executable", "")]
+
+        def work():
+            return nmse.detect_nmse(extra)
+
+        def done(found, error):
+            if error:
+                messagebox.showerror("NMSE detection failed", str(error), parent=self)
+                return
+            if not found:
+                messagebox.showinfo("NMSE not detected",
+                                    "No NMSE executable was found in the usual folders.\n\n"
+                                    "Install NMSE from its official releases page, then use Locate NMSE executable.", parent=self)
+                return
+            if len(found) == 1:
+                chosen = found[0]
+            else:
+                chosen = self._choose_nmse(found)
+            if chosen:
+                self.settings["nmse_executable"] = str(chosen)
+                self.settings["nmse_dir"] = str(chosen.parent)
+                save_settings(self.settings)
+                self.nmse_path.set(str(chosen))
+                self.log(f"NMSE detected: {chosen}", "ok")
+                self._refresh_dashboard()
+
+        self._run_task(work, done, "Detecting NMSE\u2026")
+
+    def _choose_nmse(self, found):
+        labels = [str(p) for p in found]
+        result = self._choose_dialog("NMSE executables found", "Choose the NMSE executable to use:", labels,
+                                     confirm_label="USE THIS NMSE")
+        if result["index"] is None:
+            return None
+        return found[result["index"]]
+
+    def launch_nmse(self):
+        path = self.settings.get("nmse_executable", "")
+        ok, message = self._validate_nmse_path(path)
+        if not ok:
+            messagebox.showinfo("NMSE not configured", message + "\n\nUse Locate NMSE executable first.", parent=self)
+            return
+        try:
+            subprocess.Popen([path], cwd=str(Path(path).parent))
+            self.log(f"Launched NMSE: {path}", "ok")
+        except Exception as exc:
+            messagebox.showerror("Could not launch NMSE", redact(exc), parent=self)
+
+    def open_nmse_folder(self):
+        folder = Path(self.settings["backup_dir"]) / "xbox-cloud" / "downloads"
+        folder.mkdir(parents=True, exist_ok=True)
+        self._open_path(folder)
+
+    def validate_nms_json(self):
+        from .nms_cloud import nmse
+        folder = filedialog.askdirectory(parent=self, title="Choose a folder of decoded JSON files",
+                                         initialdir=self.settings.get("last_nms_scan", self.settings["backup_dir"]))
+        if not folder:
+            return
+        files = sorted(p for p in Path(folder).rglob("*.json") if p.is_file())
+        if not files:
+            messagebox.showinfo("No JSON files", "No .json files were found in that folder.", parent=self)
+            return
+        good, bad = 0, []
+        for p in files:
+            try:
+                ok, message = nmse.validate_json_text(p.read_bytes())
+            except OSError as exc:
+                ok, message = False, str(exc)
+            if ok:
+                good += 1
+            else:
+                bad.append((p, message))
+        lines = [f"XCSE \u2014 JSON VALIDATION", "=" * 30, f"Folder: {folder}", f"Files checked: {len(files)}",
+                 f"Valid JSON: {good}", f"Invalid JSON: {len(bad)}", ""]
+        for p, message in bad[:100]:
+            lines.append(f"[INVALID] {p.relative_to(folder)}: {message}")
+        if not bad:
+            lines.append("Every JSON file is readable and has no duplicate keys.")
+        self._set_nms_text("\n".join(lines))
+        self.log(f"JSON validation: {good}/{len(files)} file(s) valid.", "ok" if not bad else "warn")
+        if bad:
+            self._show_text_dialog("JSON validation problems", "\n".join(lines))
+        else:
+            messagebox.showinfo("JSON valid", f"All {good} JSON file(s) are valid.", parent=self)
+
+    def scan_nms_folder(self):
+        folder = filedialog.askdirectory(parent=self, title="Choose decoded No Man's Sky JSON folder",
+                                         initialdir=self.settings.get("last_nms_scan", self.settings["backup_dir"]))
+        if not folder:
+            return
+        try:
+            from .nms_cloud import repair
+            report = repair.scan_folder(folder)
+        except Exception as exc:
+            messagebox.showerror("NMS scan failed", str(exc), parent=self)
+            return
+        self.nms_report = report
+        self.nms_scan_folder = Path(folder)
+        self.settings["last_nms_scan"] = folder
+        save_settings(self.settings)
+        self._set_nms_text(repair.render_text(report))
+        self.log(f"NMS diagnostics complete: {report['files_scanned']} files, {report['findings']} findings.", "ok")
+
+    def open_nms_scan_folder(self):
+        if not self.nms_scan_folder or not self.nms_scan_folder.is_dir():
+            messagebox.showinfo("No scan folder", "Run a decoded-save scan first.", parent=self)
+            return
+        self._open_path(self.nms_scan_folder)
+
+    def save_nms_report(self):
+        if not self.nms_report:
+            messagebox.showinfo("No report", "Run a decoded-save scan first.", parent=self)
+            return
+        path = filedialog.asksaveasfilename(parent=self, title="Save NMS diagnostics report", defaultextension=".json",
+                                            initialfile="XCSE_NMS_Diagnostics.json",
+                                            filetypes=[("JSON report", "*.json"), ("Text report", "*.txt")])
+        if not path:
+            return
+        try:
+            from .nms_cloud import repair
+            if path.lower().endswith(".txt"):
+                Path(path).write_text(repair.render_text(self.nms_report), encoding="utf-8")
+            else:
+                repair.write_report(self.nms_report, path)
+        except Exception as exc:
+            messagebox.showerror("Report failed", redact(exc), parent=self)
+            return
+        self.log(f"Saved NMS diagnostics report: {path}", "ok")
+        messagebox.showinfo("Report saved", path, parent=self)
+
+    # ------------------------------------------------------------------ #
+    # Settlement Repair & Recovery
+    # ------------------------------------------------------------------ #
+    def _build_settlement(self, page):
+        self._page_header(page, "SETTLEMENT REPAIR & RECOVERY",
+                          "Investigate and repair stale or conflicting settlement ownership that can cause "
+                          "\u201cSettlement Control Unavailable / Management Position Not Vacant\u201d.")
+        warn = tk.Frame(page, bg=PANEL, highlightthickness=1, highlightbackground=LINE)
+        warn.pack(fill="x", pady=(0, 8))
+        tk.Label(warn, text="GUARDED REPAIR", bg=PANEL, fg=GOLD, font=_font(9, True)).pack(anchor="w", padx=12, pady=(8, 2))
+        tk.Label(warn, text=("Only an existing Owner object inside one selected SettlementStatesV2 record is changed, "
+                             "after a before/after preview and your explicit confirmation. XCSE creates a verified timestamped "
+                             "backup, writes atomically and re-checks the whole document. It never deletes settlement records, "
+                             "never creates missing fields and never edits stats, buildings, missions or inventory."),
+                 bg=PANEL, fg=MUTED, font=_font(9), justify="left", wraplength=1000).pack(anchor="w", padx=12, pady=(0, 8))
+        row = tk.Frame(page, bg=BG)
+        row.pack(fill="x", pady=(0, 4))
+        self._button(row, "INSPECT DECODED SAVE FOLDER", self.inspect_settlement_folder, primary=True).pack(side="left", padx=(0, 6))
+        self._button(row, "REPAIR SELECTED SETTLEMENT OWNER\u2026", self.repair_settlement_owner, tone="gold").pack(side="left", padx=6)
+        self._button(row, "SAVE RECOVERY REPORT", self.save_settlement_report).pack(side="left", padx=6)
+        self._button(row, "OPEN FOLDER", self.open_settlement_folder, tone="ghost").pack(side="right")
+        row2 = tk.Frame(page, bg=BG)
+        row2.pack(fill="x", pady=(0, 8))
+        self._button(row2, "COMPARE BACKUP WITH CURRENT\u2026", self.compare_settlement_backup, padx=12, pady=6, font_size=8).pack(side="left", padx=(0, 6))
+        self._button(row2, "RESTORE FROM SETTLEMENT BACKUP\u2026", self.restore_settlement_backup, padx=12, pady=6, font_size=8).pack(side="left", padx=6)
+        self._button(row2, "CLEAR VIEW", self._clear_settlement_text, tone="ghost", padx=12, pady=6, font_size=8).pack(side="right")
+        self.settlement_report = None
+        self.settlement_folder = None
+        frame, self.settlement_text = self._scrolled_text(page, height=15, mono=True, wrap="word")
+        frame.pack(fill="both", expand=True)
+        self.settlement_text.configure(state="normal")
+        self.settlement_text.insert("end", self._settlement_intro_text())
+        self.settlement_text.configure(state="disabled")
+
+    def _settlement_intro_text(self):
+        return (
+            "HOW TO USE\n"
+            "1. Download a fresh Xbox cloud backup and export it to NMSE (or decode it).\n"
+            "2. Inspect the decoded JSON folder. XCSE lists player identities from UsedDiscoveryOwnersV2 and every "
+            "SettlementStatesV2 record with its Owner status.\n"
+            "3. Choose Repair selected settlement owner. Pick the record to repair, then align its existing Owner "
+            "fields with a player identity from this save, or enter values manually.\n"
+            "4. Review the before/after preview and warnings. Confirm to apply.\n"
+            "5. XCSE backs up the file, writes atomically, and validates that only that Owner object changed.\n"
+            "6. Import the edited save into NMSE and test in game before uploading to Xbox cloud.\n\n"
+            "WHAT IS VERIFIED\n"
+            "Save structure was checked against NMSE (SettlementLogic.cs, SaveSlotManager.cs, MainStatsPanel.cs) and "
+            "MBINCompiler (GcSettlementState.cs, GcDiscoveryOwner.cs): PlayerStateData.SettlementStatesV2 records hold "
+            "an Owner object (LID, UID, USN, PTK, TS); CommonStateData.UsedDiscoveryOwnersV2 lists the save owner's own "
+            "identities; NMSE treats a settlement as yours when Owner LID, UID or USN matches an identity there.\n\n"
+            "WHAT IS NOT CLAIMED\n"
+            "The exact internal cause of \u201cManagement Position Not Vacant\u201d is not documented by the game. A mismatched "
+            "Owner is a legitimate, inspectable cause of lost control. If no existing Owner object exists, or the save "
+            "has no player identity to compare with, XCSE explains why and leaves the save unchanged.\n"
+        )
+
+    def _clear_settlement_text(self):
+        self.settlement_text.configure(state="normal")
+        self.settlement_text.delete("1.0", "end")
+        self.settlement_text.insert("1.0", self._settlement_intro_text())
+        self.settlement_text.configure(state="disabled")
+
+    def _set_settlement_text(self, text: str):
+        self.settlement_text.configure(state="normal")
+        self.settlement_text.delete("1.0", "end")
+        self.settlement_text.insert("end", text)
+        self.settlement_text.configure(state="disabled")
+
+    def inspect_settlement_folder(self, folder=None):
+        if folder is None:
+            folder = filedialog.askdirectory(parent=self, title="Choose decoded No Man's Sky JSON folder",
+                                             initialdir=self.settings.get("last_settlement_scan", self.settings["backup_dir"]))
+        if not folder:
+            return
+
+        def work():
+            from .nms_cloud import settlements
+            return settlements.scan_folder(Path(folder)), settlements.render_text
+
+        def done(result, error):
+            if error:
+                self.log(f"Settlement inspection failed: {error}", "error")
+                messagebox.showerror("Settlement inspection failed", redact(error), parent=self)
+                return
+            report, render = result
+            self.settlement_report = report
+            self.settlement_folder = Path(folder)
+            self.settings["last_settlement_scan"] = str(folder)
+            save_settings(self.settings)
+            self._set_settlement_text(render(report))
+            diag_count = len(report.get("diagnostics", []))
+            records = len(report.get("settlements", []))
+            self.log(f"Settlement inspection complete: {report['files_scanned']} files, {records} record(s), "
+                     f"{diag_count} diagnostic(s). No values changed.", "ok")
+            messagebox.showinfo("Settlement inspection complete",
+                                f"Scanned {report['files_scanned']} JSON file(s).\n"
+                                f"Player identities found: {len(report.get('player_identities', []))}\n"
+                                f"Settlement records found: {records}\n"
+                                f"Diagnostics: {diag_count}\n\nNo save values were changed.", parent=self)
+            self._refresh_dashboard()
+
+        self._run_task(work, done, "Inspecting settlement records\u2026")
+
+    def repair_settlement_owner(self):
+        if not self.settlement_folder or not self.settlement_folder.is_dir():
+            messagebox.showinfo("Inspect first", "Run Inspect decoded save folder first, then select a file from it.", parent=self)
+            return
+        file_path = filedialog.askopenfilename(parent=self, title="Select decoded NMSE JSON file containing SettlementStatesV2",
+                                               initialdir=str(self.settlement_folder),
+                                               filetypes=[("JSON files", "*.json"), ("All files", "*.*")])
+        if not file_path:
+            return
+        try:
+            from .nms_cloud import settlements
+            targets = settlements.inspect_targets(Path(file_path))
+        except Exception as exc:
+            messagebox.showerror("Cannot inspect file", redact(exc), parent=self)
+            return
+        candidates = targets["settlements"]
+        if not candidates:
+            messagebox.showwarning("No settlements found",
+                                   "No SettlementStatesV2 array was found in this file. Choose the save JSON that contains it.", parent=self)
+            return
+        selectable = [c for c in candidates if c["owner_present"]]
+        if not selectable:
+            messagebox.showwarning("No editable Owner record",
+                                   "SettlementStatesV2 records exist, but none contains an existing Owner object.\n\n"
+                                   "XCSE will not create undocumented fields. This save needs deeper inspection or a "
+                                   "version-specific rule. The save was not changed.", parent=self)
+            return
+        chosen = self._choose_settlement(selectable)
+        if not chosen:
+            return
+
+        identities = targets["identities"]
+        identity_source = "save"
+        identity = None
+        if identities:
+            labels = [f"{settlements._identity_label(i)}   [{i.get('path', '')}]" for i in identities]
+            result = self._choose_dialog(
+                "Owner identity",
+                f"Choose the player identity for {chosen['name'] or '(unnamed settlement)'}.\n"
+                "Values come from CommonStateData.UsedDiscoveryOwnersV2 in this save.",
+                labels, confirm_label="USE SELECTED IDENTITY",
+                extra_buttons=[("ENTER VALUES MANUALLY\u2026", "manual")],
+            )
+            if result["extra"] == "manual":
+                identity = self._ask_manual_identity(identities[0])
+                identity_source = "manual"
+            elif result["index"] is not None:
+                identity = {k: identities[result["index"]].get(k) for k in ("LID", "UID", "USN", "PTK") if identities[result["index"]].get(k)}
+            else:
+                return
+        else:
+            messagebox.showwarning("No player identity found",
+                                   "UsedDiscoveryOwnersV2 has no identity in this file, so XCSE cannot verify a match automatically.\n\n"
+                                   "You can enter the owner values manually. Only structural checks will be possible, and the "
+                                   "preview will say so.", parent=self)
+            identity = self._ask_manual_identity({})
+            identity_source = "manual"
+        if not identity:
+            return
+        try:
+            identity = settlements.normalize_identity(identity)
+            preview = settlements.repair_preview(
+                Path(file_path), chosen["list_path"], chosen["index"], identity,
+                expected_sha256=targets["file_sha256"], identity_source=identity_source,
+            )
+        except settlements.SettlementError as exc:
+            messagebox.showerror("Repair preview refused", str(exc), parent=self)
+            self.log("Settlement repair refused: " + str(exc), "warn")
+            return
+        if not preview["changed"]:
+            messagebox.showinfo("No change needed",
+                                "The selected Owner already has these values. Nothing was written.\n\n"
+                                f"Owner: {json.dumps(preview['before'], ensure_ascii=False)}", parent=self)
+            return
+        preview_text = self._format_settlement_preview(preview)
+        if not self._confirm_preview("Settlement repair preview", preview_text, confirm_label="APPLY REPAIR"):
+            self.log("Settlement repair cancelled at preview.", "warn")
+            return
+        occupied = any(str((preview.get("before") or {}).get(k) or "").strip() for k in ("LID", "UID", "USN"))
+        if not messagebox.askyesno(
+            "Confirm settlement ownership change",
+            f"Update ONLY {preview['settlement']} at {preview['path']}?\n\n"
+            f"Before: {json.dumps(preview['before'], ensure_ascii=False)}\n"
+            f"After:  {json.dumps(preview['after'], ensure_ascii=False)}\n\n"
+            + ("This overwrites existing owner data. " if occupied else "")
+            + "A verified backup is created before writing. Continue?",
+            parent=self, icon="warning",
+        ):
+            self.log("Settlement repair cancelled at confirmation.", "warn")
+            return
+        args = dict(update_timestamp=None, expected_sha256=targets["file_sha256"],
+                    confirm_overwrite=True, confirmed=True, identity_source=identity_source)
+
+        def work():
+            return settlements.apply_repair(Path(file_path), chosen["list_path"], chosen["index"], identity, **args)
+
+        def done(result, error):
+            if error:
+                self.log("Settlement repair failed: " + str(error), "error")
+                messagebox.showerror("Settlement repair failed", redact(error), parent=self)
+                return
+            if self.settlement_folder and self.settlement_folder.is_dir():
+                try:
+                    new_report = settlements.scan_folder(Path(self.settlement_folder))
+                    self.settlement_report = new_report
+                    self._set_settlement_text(settlements.render_text(new_report))
+                except Exception:
+                    pass
+            validation = result.get("post_validation", {})
+            self.log(f"Settlement owner updated: {result['path']}; backup: {result['backup']}", "ok")
+            messagebox.showinfo(
+                "Repair written and verified",
+                f"Updated {result['settlement']}.\n\n"
+                f"Path: {result['path']}\n"
+                f"Before: {json.dumps(result['before'], ensure_ascii=False)}\n"
+                f"After:  {json.dumps(result['after'], ensure_ascii=False)}\n\n"
+                f"Owner status after repair: {validation.get('owner_status_after', 'unknown')}\n"
+                f"Only the selected Owner object changed: {validation.get('only_target_owner_changed', False)}\n"
+                f"Backup: {result['backup']}\n\n"
+                "Import through NMSE, then test in game before uploading to Xbox cloud.", parent=self)
+            self._refresh_dashboard()
+
+        self._run_task(work, done, "Writing verified settlement repair\u2026")
+
+    def _format_settlement_preview(self, preview):
+        lines = [
+            "XCSE \u2014 SETTLEMENT REPAIR PREVIEW (nothing has been written yet)",
+            "=" * 62,
+            f"File: {preview['file']}",
+            f"Record: {preview['settlement']}  ({preview['path']})",
+            f"UniqueId: {preview['unique_id'] or '-'}   SeedValue: {preview['seed'] or '-'}",
+            f"Identity source: {preview['identity_source']}",
+            "",
+            "BEFORE  " + json.dumps(preview["before"], ensure_ascii=False),
+            "AFTER   " + json.dumps(preview["after"], ensure_ascii=False),
+            "",
+            "CHANGES",
+        ]
+        for change in preview["changes"]:
+            lines.append(f"  {change['field']}: {change['before']!r}  ->  {change['after']!r}")
+        if preview.get("unchanged"):
+            lines.append("Unchanged existing fields: " + ", ".join(preview["unchanged"]))
+        lines += ["", f"Owner status: {preview['owner_status_before']}  ->  {preview['owner_status_after']}",
+                  f"Matches a player identity after repair: {preview['matches_player_after']}", ""]
+        if preview["warnings"]:
+            lines.append("WARNINGS")
+            for warning in preview["warnings"]:
+                lines.append("  \u2022 " + warning)
+        lines += ["", "XCSE will create a timestamped backup, write atomically, and verify that only this Owner object changed."]
+        return "\n".join(lines)
+
+    def _ask_manual_identity(self, template):
+        template = template or {}
+        lid = simpledialog.askstring("Owner identity", "Enter your LID (local/player ID):",
+                                     initialvalue=str(template.get("LID") or ""), parent=self)
+        if lid is None:
+            return None
+        uid = simpledialog.askstring("Owner identity", "Enter your UID (online ID, often the same as LID):",
+                                     initialvalue=str(template.get("UID") or lid), parent=self)
+        if uid is None:
+            return None
+        usn = simpledialog.askstring("Owner identity", "Enter your in-game username:",
+                                     initialvalue=str(template.get("USN") or ""), parent=self)
+        if usn is None:
+            return None
+        platform = simpledialog.askstring("Platform", "Enter the platform code (for example XBX, XB, PS, PC or ST):",
+                                          initialvalue=str(template.get("PTK") or "XB"), parent=self)
+        if platform is None:
+            return None
+        return {"LID": lid, "UID": uid, "USN": usn, "PTK": platform}
+
+    def _choose_settlement(self, candidates):
+        win = tk.Toplevel(self)
+        win.title("Choose a settlement record")
+        win.configure(bg=BG)
+        win.transient(self)
+        win.geometry("900x480")
+        tk.Label(win, text="SettlementStatesV2 records with an existing Owner object", bg=BG, fg=FG,
+                 font=_font(13, True)).pack(anchor="w", padx=14, pady=(14, 2))
+        tk.Label(win, text="Status shows whether the Owner matches a player identity in UsedDiscoveryOwnersV2.",
+                 bg=BG, fg=MUTED, font=_font(9)).pack(anchor="w", padx=14, pady=(0, 8))
+        frame = tk.Frame(win, bg=BG)
+        frame.pack(fill="both", expand=True, padx=14, pady=4)
+        cols = ("name", "status", "unique", "owner")
+        tree = ttk.Treeview(frame, columns=cols, show="headings", selectmode="browse")
+        for col, title, width in (("name", "Settlement", 190), ("status", "Owner status", 190),
+                                  ("unique", "UniqueId", 160), ("owner", "Owner metadata", 320)):
+            tree.heading(col, text=title)
+            tree.column(col, width=width, anchor="w", stretch=(col == "owner"))
+        sb = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=sb.set)
+        tree.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        for i, c in enumerate(candidates):
+            owner = c.get("owner") or {}
+            owner_text = ", ".join(f"{k}={v}" for k, v in owner.items() if k in ("LID", "UID", "USN", "PTK")) or "(blank)"
+            tree.insert("", "end", iid=str(i), values=(f"{c['index']}: {c['name'] or '(unnamed)'}", c["status"],
+                                                       c["unique_id"] or "-", owner_text))
+        if candidates:
+            tree.selection_set("0")
+            tree.focus("0")
+        chosen = {"value": None}
+
+        def ok():
+            sel = tree.selection()
+            if not sel:
+                return
+            chosen["value"] = candidates[int(sel[0])]
+            win.destroy()
+
+        btns = tk.Frame(win, bg=BG)
+        btns.pack(fill="x", padx=14, pady=(6, 14))
+        self._button(btns, "SELECT SETTLEMENT", ok, tone="gold").pack(side="left")
+        self._button(btns, "CANCEL", win.destroy, tone="ghost").pack(side="right")
+        tree.bind("<Double-1>", lambda _e: ok())
+        win.bind("<Return>", lambda _e: ok())
+        win.grab_set()
+        self.wait_window(win)
+        return chosen["value"]
+
+    def compare_settlement_backup(self):
+        backup = filedialog.askopenfilename(parent=self, title="Choose a settlement backup file (.xcse-settlement-backup)",
+                                            initialdir=str(self.settlement_folder or self.settings["backup_dir"]),
+                                            filetypes=[("Settlement backups", "*.xcse-settlement-backup*"), ("JSON files", "*.json"), ("All files", "*.*")])
+        if not backup:
+            return
+        current = filedialog.askopenfilename(parent=self, title="Choose the current JSON file to compare",
+                                             initialdir=str(Path(backup).parent),
+                                             filetypes=[("JSON files", "*.json"), ("All files", "*.*")])
+        if not current:
+            return
+        try:
+            from .nms_cloud import settlements
+            result = settlements.compare_with_backup(Path(backup), Path(current))
+        except Exception as exc:
+            messagebox.showerror("Comparison failed", redact(exc), parent=self)
+            return
+        if result["identical"]:
+            body = "The backup and the current file contain the same data."
+        else:
+            lines = ["Differences between the backup (before) and the current file (after):", ""]
+            for item in result["diff"]:
+                lines.append(f"{item['path']}\n    before: {item['before']}\n    after:  {item['after']}")
+            if result["truncated"]:
+                lines.append("\u2026 diff limited to 200 items \u2026")
+            body = "\n".join(lines)
+        self.log("Settlement backup comparison: " + ("identical" if result["identical"] else f"{len(result['diff'])} difference(s)"),
+                 "ok" if result["identical"] else "warn")
+        self._set_settlement_text("XCSE \u2014 SETTLEMENT BACKUP COMPARISON\n" + "=" * 44 + "\n\n" + body)
+        self._show_text_dialog("Compare settlement backup with current", body)
+
+    def restore_settlement_backup(self):
+        backup = filedialog.askopenfilename(parent=self, title="Choose a settlement backup to restore",
+                                            initialdir=str(self.settlement_folder or self.settings["backup_dir"]),
+                                            filetypes=[("Settlement backups", "*.xcse-settlement-backup*"), ("JSON files", "*.json"), ("All files", "*.*")])
+        if not backup:
+            return
+        target = filedialog.askopenfilename(parent=self, title="Choose the JSON file to restore over",
+                                            initialdir=str(Path(backup).parent),
+                                            filetypes=[("JSON files", "*.json"), ("All files", "*.*")])
+        if not target:
+            return
+        if not messagebox.askyesno("Restore settlement backup",
+                                   f"Replace this file with the backup?\n\nBackup: {backup}\nTarget: {target}\n\n"
+                                   "A copy of the current target is kept first. Continue?", parent=self, icon="warning"):
+            return
+        try:
+            from .nms_cloud import settlements
+            result = settlements.restore_from_backup(Path(backup), Path(target))
+        except Exception as exc:
+            messagebox.showerror("Restore failed", redact(exc), parent=self)
+            return
+        self.log(f"Settlement file restored from backup: {result['restored']} (previous copy: {result['previous_copy']})", "ok")
+        messagebox.showinfo("Restored", f"Restored {result['restored']}.\nPrevious copy kept at: {result['previous_copy']}", parent=self)
+
+    def save_settlement_report(self):
+        if not self.settlement_report:
+            messagebox.showinfo("No report", "Run Inspect decoded save folder first.", parent=self)
+            return
+        path = filedialog.asksaveasfilename(parent=self, title="Save settlement recovery report", defaultextension=".json",
+                                            initialfile="XCSE_Settlement_Recovery_Report.json",
+                                            filetypes=[("JSON report", "*.json"), ("Text report", "*.txt")])
+        if not path:
+            return
+        try:
+            from .nms_cloud import settlements
+            if path.lower().endswith(".txt"):
+                Path(path).write_text(settlements.render_text(self.settlement_report), encoding="utf-8")
+            else:
+                settlements.write_report(self.settlement_report, Path(path))
+        except Exception as exc:
+            messagebox.showerror("Report failed", redact(exc), parent=self)
+            return
+        self.log(f"Saved settlement recovery report: {path}", "ok")
+        messagebox.showinfo("Report saved", path, parent=self)
+
+    def open_settlement_folder(self):
+        if not self.settlement_folder or not self.settlement_folder.is_dir():
+            messagebox.showinfo("No folder", "Run an inspection first.", parent=self)
+            return
+        self._open_path(self.settlement_folder)
+
+    # ------------------------------------------------------------------ #
+    # Dialogs and shared helpers
+    # ------------------------------------------------------------------ #
+    def _choose_dialog(self, title, prompt, labels, *, confirm_label="SELECT", extra_buttons=()):
+        win = tk.Toplevel(self)
+        win.title(title)
+        win.configure(bg=BG)
+        win.transient(self)
+        win.geometry("760x420")
+        tk.Label(win, text=title, bg=BG, fg=FG, font=_font(13, True)).pack(anchor="w", padx=14, pady=(14, 2))
+        tk.Label(win, text=prompt, bg=BG, fg=MUTED, font=_font(9), justify="left", wraplength=720).pack(anchor="w", padx=14, pady=(0, 8))
+        box = tk.Listbox(win, bg=PANEL, fg=FG, selectbackground=GREEN_DARK, selectforeground=WHITE,
+                         font=_mono(9), relief="flat", highlightthickness=1, highlightbackground=LINE,
+                         activestyle="none")
+        for label in labels:
+            box.insert("end", "  " + label)
+        box.pack(fill="both", expand=True, padx=14, pady=4)
+        if labels:
+            box.selection_set(0)
+        result = {"index": None, "extra": None}
+
+        def ok():
+            sel = box.curselection()
+            if not sel:
+                return
+            result["index"] = int(sel[0])
+            win.destroy()
+
+        def extra(key):
+            def run():
+                result["extra"] = key
+                win.destroy()
+            return run
+
+        btns = tk.Frame(win, bg=BG)
+        btns.pack(fill="x", padx=14, pady=(6, 14))
+        self._button(btns, confirm_label, ok, primary=True).pack(side="left")
+        for label, key in extra_buttons:
+            self._button(btns, label, extra(key), tone="gold").pack(side="left", padx=8)
+        self._button(btns, "CANCEL", win.destroy, tone="ghost").pack(side="right")
+        box.bind("<Double-1>", lambda _e: ok())
+        win.bind("<Return>", lambda _e: ok())
+        win.grab_set()
+        self.wait_window(win)
+        return result
+
+    def _confirm_preview(self, title, text, *, confirm_label="CONFIRM") -> bool:
+        win = tk.Toplevel(self)
+        win.title(title)
+        win.configure(bg=BG)
+        win.transient(self)
+        win.geometry("980x640")
+        tk.Label(win, text=title, bg=BG, fg=GOLD, font=_font(13, True)).pack(anchor="w", padx=14, pady=(14, 6))
+        frame = tk.Frame(win, bg=BG)
+        frame.pack(fill="both", expand=True, padx=14)
+        box = tk.Text(frame, bg="#0a0f0c", fg="#e2f0e6", font=_mono(9), wrap="word", relief="flat",
+                      highlightthickness=1, highlightbackground=LINE, padx=10, pady=8)
+        sb = ttk.Scrollbar(frame, orient="vertical", command=box.yview)
+        box.configure(yscrollcommand=sb.set)
+        box.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        box.insert("1.0", text)
+        box.configure(state="disabled")
+        result = {"ok": False}
+
+        def accept():
+            result["ok"] = True
+            win.destroy()
+
+        btns = tk.Frame(win, bg=BG)
+        btns.pack(fill="x", padx=14, pady=12)
+        self._button(btns, confirm_label, accept, primary=True).pack(side="left")
+        self._button(btns, "CANCEL", win.destroy, tone="ghost").pack(side="right")
+        win.bind("<Escape>", lambda _e: win.destroy())
+        win.grab_set()
+        self.wait_window(win)
+        return result["ok"]
+
+    def _show_text_dialog(self, title, text, *, width=100, height=30):
+        win = tk.Toplevel(self)
+        win.title(title)
+        win.configure(bg=BG)
+        win.transient(self)
+        win.geometry(f"{min(width, 130) * 8}x{min(height, 40) * 19}")
+        tk.Label(win, text=title, bg=BG, fg=GOLD, font=_font(12, True)).pack(anchor="w", padx=14, pady=(14, 6))
+        frame = tk.Frame(win, bg=BG)
+        frame.pack(fill="both", expand=True, padx=14)
+        box = tk.Text(frame, bg=PANEL, fg=FG, font=_mono(9), wrap="word", relief="flat",
+                      highlightthickness=1, highlightbackground=LINE, padx=10, pady=8)
+        sb = ttk.Scrollbar(frame, orient="vertical", command=box.yview)
+        box.configure(yscrollcommand=sb.set)
+        box.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        box.insert("1.0", text)
+        box.configure(state="disabled")
+        self._button(win, "CLOSE", win.destroy, tone="default").pack(pady=(8, 12))
+        win.bind("<Escape>", lambda _e: win.destroy())
+        win.grab_set()
+        return win
+
+    def show_about(self):
+        win = tk.Toplevel(self)
+        win.title(f"About {APP_SHORT_NAME}")
+        win.configure(bg=BG)
+        win.transient(self)
+        win.geometry("620x520")
+        win.resizable(False, False)
+        logo = tk.Canvas(win, width=90, height=78, bg=BG, highlightthickness=0)
+        logo.pack(pady=(18, 4))
+        self._draw_glitch_logo(logo, 0)
+        tk.Label(win, text=APP_NAME, bg=BG, fg=FG, font=_font(17, True)).pack()
+        tk.Label(win, text=f"Version {APP_VERSION}", bg=BG, fg=GREEN, font=_font(12, True)).pack(pady=(4, 0))
+        tk.Label(win, text=f"Publisher: {APP_PUBLISHER}", bg=BG, fg=GOLD, font=_font(10, True)).pack(pady=(8, 0))
+        tk.Label(win, text=APP_COPYRIGHT, bg=BG, fg=GOLD, font=_font(10)).pack()
+        tk.Label(win, text=APP_TAGLINE, bg=BG, fg=MUTED, font=_font(9)).pack(pady=(8, 6))
+        about = (
+            "Back up, inspect, edit and recover Xbox game saves.\n"
+            "Save Library: local Xbox save discovery, SHA-256 backups, verification and safe restore.\n"
+            "Built-in Editor: JSON validation, tree and raw views, search and replace, comparison.\n"
+            "No Man's Sky Toolkit: NMSE hand-off, JSON validation, read-only diagnostics.\n"
+            "Settlement Recovery: owner diagnostics and guarded, previewed Owner metadata repair.\n\n"
+            "Xbox Cloud Sync is experimental. It uses the Xbox app's own signed-in account through the "
+            "native broker and never bypasses Xbox authentication or conflict protection.\n\n"
+            "The emblem is a custom glitch-style Xbox-inspired design drawn by XCSE. It is not a Microsoft "
+            "logo and does not imply endorsement.\n\n"
+            "nms_cloud is adapted from Save Garage by its contributors, including LotteWS's Xbox cloud work, "
+            "under GPL-3.0. NMSE is a separate project under AGPL-3.0 and is not bundled.\n"
+            "Save structure references: NMSE (SettlementLogic.cs, SaveSlotManager.cs, MainStatsPanel.cs) and "
+            "MBINCompiler (GcSettlementState.cs, GcDiscoveryOwner.cs)."
+        )
+        tk.Label(win, text=about, bg=BG, fg=MUTED, font=_font(8), justify="left", wraplength=560).pack(padx=30, pady=(4, 10))
+        self._button(win, "CLOSE", win.destroy, primary=True).pack(pady=(0, 16))
+        win.bind("<Escape>", lambda _e: win.destroy())
+        win.grab_set()
+
+    def _open_path(self, target):
+        try:
+            if os.name == "nt":
+                os.startfile(target)  # type: ignore[attr-defined]
+            else:
+                subprocess.Popen(["xdg-open", str(target)])
+        except Exception as exc:
+            messagebox.showerror("Open failed", redact(exc), parent=self)
+
+    # ------------------------------------------------------------------ #
+    # Tasks, logging, status
+    # ------------------------------------------------------------------ #
+    def _call_ui_sync(self, fn):
+        done = threading.Event()
+        box: dict = {}
+
+        def run():
+            try:
+                box["value"] = fn()
+            except Exception as exc:
+                box["error"] = exc
+            finally:
+                done.set()
+
+        self.after(0, run)
+        done.wait()
+        if "error" in box:
+            raise box["error"]
+        return box.get("value")
+
+    def _begin_task(self, message: str):
+        self._busy_count += 1
+        try:
+            self.progress.start(12)
+        except tk.TclError:
+            pass
+        if message:
+            self._set_status(message, CYAN)
+
+    def _end_task(self):
+        self._busy_count = max(0, self._busy_count - 1)
+        if self._busy_count == 0:
+            try:
+                self.progress.stop()
+            except tk.TclError:
+                pass
+
+    def _run_task(self, work, on_done=None, message: str | None = None):
+        self._begin_task(message or "Working\u2026")
+
+        def runner():
+            try:
+                result, error = work(), None
+            except Exception as exc:
+                result, error = None, exc
+
+            def finish():
+                self._end_task()
+                if on_done is not None:
+                    on_done(result, error)
+
+            try:
+                self.after(0, finish)
+            except (RuntimeError, tk.TclError):
+                pass
+
+        threading.Thread(target=runner, daemon=True).start()
+
+    def _set_status(self, text: str, color: str = GREEN):
+        self.status.set(text[:180])
+        try:
+            self.status_dot.itemconfigure(self._dot, fill=color)
+        except tk.TclError:
+            pass
+
+    def log(self, msg, kind: str = "info", write_file: bool = True):
+        clean = redact(msg)
+        if hasattr(self, "logbox"):
+            try:
+                self.logbox.configure(state="normal")
+                self.logbox.insert("end", datetime.datetime.now().strftime("%H:%M:%S  ") + clean + "\n", kind)
+                self.logbox.see("end")
+                self.logbox.configure(state="disabled")
+            except tk.TclError:
+                pass
+        colors = {"ok": GREEN, "warn": GOLD, "error": RED, "info": GREEN}
+        self._set_status(clean, colors.get(kind, GREEN))
+        if write_file:
+            log_event(clean, name="xcse.gui")
+
+    def _on_close(self):
+        if self._editor_dirty and not messagebox.askyesno(
+            "Unsaved changes", "The JSON editor has unsaved changes. Close XCSE and discard them?", parent=self
+        ):
+            return
+        self._alive = False
+        if self._anim_after is not None:
+            try:
+                self.after_cancel(self._anim_after)
+            except tk.TclError:
+                pass
+        self.destroy()
+
+
+def main():
+    try:
+        app = App()
+    except Exception as exc:
+        log_event(f"XCSE could not start the interface: {exc}", name="xcse.gui")
+        raise
+    app.mainloop()

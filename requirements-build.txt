@@ -1,0 +1,2 @@
+# Build-time dependency only. The packaged application includes its Python runtime.
+pyinstaller>=6.10,<7

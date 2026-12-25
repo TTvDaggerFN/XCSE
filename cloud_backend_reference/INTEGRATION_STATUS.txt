@@ -1,0 +1,31 @@
+SUPERSEDED - HISTORICAL REFERENCE ONLY (XCSE 3.0.0 era, "v5").
+
+XCSE 24.0.1 no longer reads these reference folders. The live cloud backend is
+xbox_save_editor\nms_cloud\ and its status is reported by
+xbox_save_editor\cloud_sync.py (inspect_cloud_backend).
+See README.md and TESTING_REPORT.md in XCSE 24.0.1 for the current status:
+download and upload are both marked EXPERIMENTAL, uploads require an explicit
+preview, verified before-upload backup, Xbox cloud lock and conflict checks,
+cloud read-back verification, and a before/after backup pair.
+
+The original v5 note follows unchanged for traceability.
+--------------------------------------------------------------------------
+
+Xbox Connected Storage source integration status — v5
+
+Integrated into the desktop application's readiness checks:
+- Detects which supplied backend modules are present.
+- Reports the remaining GTA VI-only guards across the supplied Python and PowerShell sources.
+- Provides a No Man's Sky metadata validation gate (shape validation only; not proof of ownership or correctness).
+- Keeps direct cloud writes disabled and makes no cloud requests.
+
+Still not ready for NMS cloud writes:
+1. storage.py and errors.py are absent from the project folder. workspaces.py is present.
+2. common.py, discovery.py, controller.py, native_bridge.py and native_storage_broker.ps1 still contain GTA VI-only logic.
+3. SCID and derived Title ID are configured (not independently verified). No PFN, account-target mapping, or container mapping has been installed.
+4. No end-to-end NMS download/upload/read-back test has been performed.
+5. The current GUI JSON editor is not an NMS binary/decompression/save-format editor.
+
+Do not remove title checks or substitute guessed IDs. A valid-looking title_metadata.json is not sufficient by itself; each identifier must be independently verified and the broker, discovery and storage code must all enforce the same target.
+
+The user-provided workspaces.py implements immutable raw backup + editable workspace separation. It depends on the matching backup.py/common.py implementation. It does not decode NMS save formats.
