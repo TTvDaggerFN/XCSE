@@ -1,0 +1,37 @@
+name: Sync 24.0.3 source
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fetch, verify and test source archive
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 5 --retry-delay 3 --max-time 180 "https://d908dd95139650.app.lhr.life/XCSE_v24.0.3_SOURCE.zip" -o /tmp/xcse.zip
+          echo "83b5dcaf2876d84048fdb133b4f8de8037826694a6b1b8616a009270562277ea  /tmp/xcse.zip" | sha256sum -c -
+          rm -rf /tmp/xcse-src && mkdir -p /tmp/xcse-src
+          unzip -q /tmp/xcse.zip -d /tmp/xcse-src
+          test -f /tmp/xcse-src/XCSE_v24.0.3/README.md
+          cd /tmp/xcse-src/XCSE_v24.0.3
+          python3 -m compileall -q xbox_save_editor tools tests run_xcse.py
+          python3 -m unittest discover -s tests -t . -v 2>&1 | tee /tmp/xcse-tests.log
+          grep -q '^OK (skipped=2)$' /tmp/xcse-tests.log || grep -q '^OK' /tmp/xcse-tests.log
+      - name: Commit verified source to main
+        run: |
+          set -euo pipefail
+          rsync -a --delete --exclude='.git' --exclude='.github' --exclude='.gitignore' /tmp/xcse-src/XCSE_v24.0.3/ ./
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git rm -q .github/workflows/sync-24-0-3.yml
+          git commit -m "Release XCSE 24.0.3: add NMSE editor view"
+          git push origin HEAD:main
