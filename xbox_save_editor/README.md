@@ -1,4 +1,4 @@
 # XCSE application package
 
 This folder holds the application source. See the project [README](../README.md)
-for installation, usage, testing and the version 24.0.2 release notes.
+for installation, usage, testing and the version 24.0.3 release notes.

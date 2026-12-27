@@ -104,14 +104,15 @@ class StaticGuiOptionTests(unittest.TestCase):
                        '"OPEN DOWNLOAD IN EDITOR", self.editor_open_download',
                        'self.pages["editor"]'):
             self.assertIn(needed, text)
-        # The Editor tab must not depend on NMSE or ask the user to install it.
-        for removed in ("def nmse_action", "def detect_nmse_action", "def locate_nmse",
-                        "def launch_nmse", "DETECT NMSE", "LOCATE NMSE EXECUTABLE",
-                        "LAUNCH NMSE", "EXPORT DECODED SAVES", "IMPORT EDITED SAVES",
-                        "self.nmse_path"):
-            self.assertNotIn(removed, text)
-        self.assertNotIn('"2. EXPORT TO NMSE"', text)
-        self.assertNotIn('"3. IMPORT FROM NMSE"', text)
+        # NMSE is an optional external editor inside the Save Editor tab.
+        for needed_nmse in ("def nmse_action", "def detect_nmse_action", "def locate_nmse",
+                            "def launch_nmse", "def open_nmse_editor_page", "self.nmse_path",
+                            "DETECT NMSE", "LOCATE NMSE EXECUTABLE", "LAUNCH NMSE",
+                            "EXPORT TO NMSE", "IMPORT FROM NMSE", "IMPORT EDITED SAVES",
+                            "self.nmse_panel = tk.Frame(self.editor_body",
+                            '\"NMSE\", lambda: self._set_editor_mode(\"nmse\")',
+                            'self._set_editor_mode(\"nmse\")'):
+            self.assertIn(needed_nmse, text)
         self.assertIn("Save Tools", text)
         self.assertIn("All values", text)
         # The editor panel must contain both views and the raw panel must be inside editor_body.

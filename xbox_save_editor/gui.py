@@ -2,7 +2,7 @@
 
 Graphite background, Xbox-inspired green, aggressive red actions, metallic gold
 branding, a custom glitch emblem drawn on a canvas and the Dagger Development
-Team copyright. Version 24.0.2.
+Team copyright. Version 24.0.3.
 """
 from __future__ import annotations
 
@@ -86,6 +86,7 @@ class App(tk.Tk):
         self._editor_find_pos = -1
         self._save_meta: dict | None = None
         self._editor_mode = "graphical"
+        self._nmse_download_folder: Path | None = None
         self._graph_sections: list[dict] = []
         self._graph_section_id = "overview"
         self._graph_fields: list[dict] = []
@@ -348,7 +349,7 @@ class App(tk.Tk):
         nav_defs = [
             ("dashboard", "Dashboard", "Overview and activity", "dashboard"),
             ("saves", "Save Library", "Backup, verify, restore", "saves"),
-            ("editor", "Save Editor", "Graphical and raw", "editor"),
+            ("editor", "Save Editor", "Graphical, raw and NMSE", "editor"),
             ("sync", "Xbox Cloud Sync", "Download and upload", "cloud"),
             ("nms", "Save Tools", "Inspect and diagnostics", "toolkit"),
             ("settlement", "Settlement Recovery", "Ownership repair", "settlement"),
@@ -438,7 +439,7 @@ class App(tk.Tk):
         left = tk.Frame(hero, bg=PANEL)
         left.pack(side="left", fill="both", expand=True, padx=20, pady=16)
         tk.Label(left, text="COMMAND DASHBOARD", bg=PANEL, fg=FG, font=_font(20, True)).pack(anchor="w")
-        tk.Label(left, text="Back up Xbox saves, edit No Man's Sky saves in the built-in graphical editor, and repair stale settlement ownership. No separate editor is needed.",
+        tk.Label(left, text="Back up Xbox saves, edit No Man's Sky saves in the built-in graphical editor or NMSE, and repair stale settlement ownership. No separate editor is needed for the built-in mode.",
                  bg=PANEL, fg=MUTED, font=_font(10), wraplength=760, justify="left").pack(anchor="w", pady=(4, 6))
         tk.Label(left, text=f"{APP_NAME}   \u2022   Version {APP_VERSION}   \u2022   {APP_PUBLISHER}   \u2022   {APP_COPYRIGHT}",
                  bg=PANEL, fg=GOLD, font=_font(9, True)).pack(anchor="w")
@@ -454,7 +455,8 @@ class App(tk.Tk):
             ("saves", "LOCAL SAVE PACKAGES", "\u2014", "Not scanned"),
             ("backups", "VERIFIED BACKUPS", "0", "SHA-256 checked"),
             ("cloud", "XBOX CLOUD SYNC", "EXPERIMENTAL", "Download / upload"),
-            ("editor", "BUILT-IN SAVE EDITOR", "READY", "No extra tools needed"),
+            ("editor", "SAVE EDITOR", "READY", "Graphical, raw + NMSE"),
+            ("nmse", "NMSE EDITOR", "NOT SET", "External editor"),
             ("settlement", "SETTLEMENT RECOVERY", "NO SCAN", "Owner diagnostics"),
         ]
         self.card_values: dict[str, tk.Label] = {}
@@ -462,7 +464,7 @@ class App(tk.Tk):
         for col, (key, title, value, sub) in enumerate(card_defs):
             cards.grid_columnconfigure(col, weight=1, uniform="cards")
             card = tk.Frame(cards, bg=PANEL, highlightthickness=1, highlightbackground=LINE)
-            card.grid(row=0, column=col, sticky="nsew", padx=(0 if col == 0 else 6, 0 if col == 4 else 6))
+            card.grid(row=0, column=col, sticky="nsew", padx=(0 if col == 0 else 6, 0 if col == len(card_defs) - 1 else 6))
             tk.Frame(card, bg=GREEN, height=2).pack(fill="x")
             tk.Label(card, text=title, bg=PANEL, fg=MUTED, font=_font(8, True), anchor="w").pack(fill="x", padx=14, pady=(10, 2))
             value_label = tk.Label(card, text=value, bg=PANEL, fg=GREEN, font=_font(15, True), anchor="w")
@@ -479,6 +481,7 @@ class App(tk.Tk):
         self._button(quick, "BACK UP SELECTED SAVE", self._quick_backup, primary=True).pack(side="left", padx=6)
         self._button(quick, "INSPECT SETTLEMENTS", lambda: self._show_page("settlement")).pack(side="left", padx=6)
         self._button(quick, "SAVE EDITOR", lambda: self._show_page("editor")).pack(side="left", padx=6)
+        self._button(quick, "NMSE EDITOR", self.open_nmse_editor_page).pack(side="left", padx=6)
         self._button(quick, "REFRESH DASHBOARD", self._refresh_dashboard, tone="ghost").pack(side="right")
 
         log_head = tk.Frame(page, bg=BG)
@@ -526,7 +529,14 @@ class App(tk.Tk):
             self.card_subs["editor"].configure(text=Path(self.selected_file).name)
         else:
             self.card_values["editor"].configure(text="READY", fg=GREEN)
-            self.card_subs["editor"].configure(text="Graphical + raw JSON")
+            self.card_subs["editor"].configure(text="Graphical, raw + NMSE")
+        nmse_path = self.settings.get("nmse_executable", "")
+        if nmse_path and Path(nmse_path).is_file():
+            self.card_values["nmse"].configure(text="CONFIGURED", fg=GREEN)
+            self.card_subs["nmse"].configure(text=Path(nmse_path).name)
+        else:
+            self.card_values["nmse"].configure(text="NOT SET", fg=MUTED)
+            self.card_subs["nmse"].configure(text="Locate the NMSE executable")
         if self.settlement_report:
             count = len(self.settlement_report.get("settlements", []))
             issues = len(self.settlement_report.get("diagnostics", []))
@@ -778,8 +788,8 @@ class App(tk.Tk):
     # ------------------------------------------------------------------ #
     def _build_editor(self, page):
         self._page_header(page, "SAVE EDITOR",
-                          "Full graphical No Man's Sky save editor with a raw JSON fallback. Opens Xbox cloud data files, "
-                          ".hg saves and JSON. No separate editor is needed. A backup is made before every write.")
+                          "Full graphical No Man's Sky save editor with raw JSON fallback and an optional NMSE editor view. "
+                          "Opens Xbox cloud data files, .hg saves and JSON. A backup is made before every write.")
         bar = tk.Frame(page, bg=BG)
         bar.pack(fill="x", pady=(0, 6))
         compact_btn = {"padx": 8, "pady": 7, "font_size": 8}
@@ -792,6 +802,7 @@ class App(tk.Tk):
         self._button(bar, "REDO", lambda: self._undo_redo("edit_redo"), **compact_btn).pack(side="left", padx=3)
         self._button(bar, "COMPARE\u2026", self.compare_editor_with_file, **compact_btn).pack(side="left", padx=3)
         self._button(bar, "RAW JSON", lambda: self._set_editor_mode("raw"), tone="ghost", **compact_btn).pack(side="right", padx=(3, 0))
+        self._button(bar, "NMSE", lambda: self._set_editor_mode("nmse"), tone="ghost", **compact_btn).pack(side="right", padx=3)
         self._button(bar, "GRAPHICAL", lambda: self._set_editor_mode("graphical"), tone="gold", **compact_btn).pack(side="right", padx=3)
 
         self.raw_tools = tk.Frame(page, bg=BG)
@@ -983,6 +994,49 @@ class App(tk.Tk):
         self._button(nbtns, "DELETE", self._delete_node, tone="danger", **nb).pack(side="left", padx=2)
         self._button(nbtns, "OPEN IN RAW JSON", self._open_node_in_raw, tone="ghost", **nb).pack(side="left", padx=2)
         self.node_search_var.trace_add("write", self._on_node_search_change)
+
+        # ---------- NMSE editor panel (external editor hand-off) ----------
+        self.nmse_panel = tk.Frame(self.editor_body, bg=BG)
+        self.nmse_panel.grid(row=0, column=0, sticky="nsew")
+        head = tk.Frame(self.nmse_panel, bg=BG)
+        head.pack(fill="x", pady=(0, 6))
+        tk.Label(head, text="NMSE EDITOR (EXTERNAL)", bg=BG, fg=GREEN, font=_font(13, True), anchor="w").pack(anchor="w")
+        tk.Label(head, text=("Hand a downloaded No Man's Sky save to NMSE, an external editor. XCSE exports the "
+                             "download, opens the export folder, compares edits and imports them with a verified backup."),
+                 bg=BG, fg=MUTED, font=_font(9), anchor="w", justify="left", wraplength=980).pack(anchor="w", pady=(2, 0))
+
+        exe_row = tk.Frame(self.nmse_panel, bg=BG)
+        exe_row.pack(fill="x", pady=(0, 3))
+        self._button(exe_row, "DETECT NMSE", self.detect_nmse_action, tone="success", **compact_btn).pack(side="left", padx=(0, 4))
+        self._button(exe_row, "LOCATE NMSE EXECUTABLE\u2026", self.locate_nmse, primary=True, **compact_btn).pack(side="left", padx=3)
+        self._button(exe_row, "LAUNCH NMSE", self.launch_nmse, **compact_btn).pack(side="left", padx=3)
+        self._button(exe_row, "GET NMSE", lambda: self._open_path("https://github.com/vectorcmdr/NMSE/releases/latest"),
+                     **compact_btn).pack(side="left", padx=3)
+        self.nmse_path = tk.StringVar(value=self.settings.get("nmse_executable", "") or "NMSE not configured")
+        tk.Label(self.nmse_panel, textvariable=self.nmse_path, bg=BG, fg=MUTED, font=_mono(9), anchor="w",
+                 wraplength=1000).pack(fill="x", pady=(0, 6))
+
+        down_row = tk.Frame(self.nmse_panel, bg=BG)
+        down_row.pack(fill="x", pady=(0, 4))
+        tk.Label(down_row, text="DOWNLOAD:", bg=BG, fg=FAINT, font=_font(8, True)).pack(side="left", padx=(0, 6))
+        self.nmse_download_var = tk.StringVar(value="No download selected")
+        tk.Label(down_row, textvariable=self.nmse_download_var, bg=BG, fg=GOLD, font=_mono(9), anchor="w").pack(
+            side="left", fill="x", expand=True)
+        self._button(down_row, "CHOOSE DOWNLOAD\u2026", self.choose_nmse_folder, **compact_btn).pack(side="right", padx=(3, 0))
+        self._button(down_row, "OPEN DOWNLOADS", self.open_downloads_folder, tone="ghost", **compact_btn).pack(side="right", padx=3)
+
+        flow = tk.Frame(self.nmse_panel, bg=BG)
+        flow.pack(fill="x", pady=(4, 6))
+        self._button(flow, "1. EXPORT TO NMSE", lambda: self.nmse_action("export"), primary=True, **compact_btn).pack(side="left", padx=(0, 4))
+        self._button(flow, "2. COMPARE ORIGINAL VS MODIFIED", lambda: self.nmse_action("compare"), **compact_btn).pack(side="left", padx=3)
+        self._button(flow, "3. IMPORT EDITED SAVES", lambda: self.nmse_action("import"), tone="success", **compact_btn).pack(side="left", padx=3)
+        self._button(flow, "OPEN NMSE FOLDER", self.open_nmse_export_folder, tone="gold", **compact_btn).pack(side="right")
+        frame, self.nmse_editor_text = self._scrolled_text(self.nmse_panel, height=14, mono=True, wrap="word")
+        frame.pack(fill="both", expand=True)
+        self.nmse_editor_text.configure(state="normal")
+        self.nmse_editor_text.insert("end", self._nmse_intro_text())
+        self.nmse_editor_text.configure(state="disabled")
+
         self._node_ready = True
         self._set_editor_mode("graphical")
 
@@ -1054,13 +1108,40 @@ class App(tk.Tk):
         box.bind("<<ComboboxSelected>>", command)
         return box
 
+    def _nmse_intro_text(self):
+        return (
+            "NMSE EDITOR WORKFLOW (EXTERNAL EDITOR)\n"
+            "1. Download a verified Xbox cloud backup in Xbox Cloud Sync.\n"
+            "2. Choose the download folder, then click 1. EXPORT TO NMSE. XCSE copies every editable save file "
+            "to <download>\\nmse and opens that folder.\n"
+            "3. In NMSE, open the nmse folder, edit the save and save it there.\n"
+            "4. Click 2. COMPARE ORIGINAL VS MODIFIED to review changed files. Missing files or invalid JSON stop the import.\n"
+            "5. Click 3. IMPORT EDITED SAVES. XCSE makes a timestamped backup in <download>\\nmse-backups, writes the "
+            "changed files atomically and verifies them.\n"
+            "6. Use Xbox Cloud Sync -> 3. UPLOAD and pick the same download. Test the save in game first.\n\n"
+            "NMSE is a separate project (AGPL-3.0). XCSE can detect, configure and launch an installed copy and "
+            "exchange files with it. XCSE does not bundle or redistribute NMSE.\n"
+        )
+
+    def _refresh_nmse_panel(self):
+        if not hasattr(self, "nmse_path"):
+            return
+        path = self.settings.get("nmse_executable", "")
+        self.nmse_path.set(path or "NMSE not configured")
+        folder = self._nmse_download_folder
+        if folder and Path(folder).is_dir():
+            suffix = "  (exported: nmse folder ready)" if (Path(folder) / "nmse").is_dir() else ""
+            self.nmse_download_var.set(f"{folder}{suffix}")
+        else:
+            self.nmse_download_var.set("No download selected")
+
     def _set_editor_mode(self, mode: str):
-        mode = "graphical" if mode == "graphical" else "raw"
+        mode = mode if mode in ("graphical", "raw", "nmse") else "graphical"
         previous = self._editor_mode
         self._editor_mode = mode
         if mode == "graphical":
             if previous != "graphical":
-                # Raw text edits are not part of the graphical undo stack.
+                # Raw text and NMSE edits are not part of the graphical undo stack.
                 self._graph_undo = []
                 self._graph_redo = []
             self.graphical_panel.tkraise()
@@ -1069,7 +1150,7 @@ class App(tk.Tk):
             if self.find_bar.winfo_manager():
                 self.find_bar.pack_forget()
             self._refresh_graph_view(preserve_section=True)
-        else:
+        elif mode == "raw":
             if previous != "raw":
                 # Start a clean raw undo history after graphical changes.
                 self.json_text.edit_reset()
@@ -1080,6 +1161,13 @@ class App(tk.Tk):
                 self.find_bar.pack(fill="x", pady=(0, 6), before=self.editor_body)
             if self.tree_var.get():
                 self._refresh_json_tree()
+        else:
+            self.nmse_panel.tkraise()
+            if self.raw_tools.winfo_manager():
+                self.raw_tools.pack_forget()
+            if self.find_bar.winfo_manager():
+                self.find_bar.pack_forget()
+            self._refresh_nmse_panel()
 
     def _refresh_graph_view(self, preserve_section: bool = True):
         if not hasattr(self, "section_list"):
@@ -1709,6 +1797,8 @@ class App(tk.Tk):
         if self._editor_mode == "graphical":
             self._graphical_undo_redo(action == "edit_undo")
             return
+        if self._editor_mode == "nmse":
+            return
         try:
             getattr(self.json_text, action)()
         except tk.TclError:
@@ -1790,7 +1880,7 @@ class App(tk.Tk):
     # ------------------------------------------------------------------ #
     def _build_sync(self, page):
         self._page_header(page, "XBOX CLOUD SYNC",
-                          "Xbox account detection, cloud save discovery, download, built-in Save Editor hand-off, conflict-checked upload and restore.")
+                          "Xbox account detection, cloud save discovery, download, built-in Save Editor and NMSE hand-off, conflict-checked upload and restore.")
         warn = tk.Frame(page, bg=GOLD_DARK, highlightthickness=1, highlightbackground=GOLD)
         warn.pack(fill="x", pady=(0, 10))
         tk.Label(warn, text="EXPERIMENTAL \u2022 Use a test account and keep independent backups.",
@@ -1817,8 +1907,18 @@ class App(tk.Tk):
         self._button(flow, "2. OPEN IN SAVE EDITOR", self.editor_open_download, tone="success", padx=14, pady=10).pack(side="left", padx=6)
         self._button(flow, "3. UPLOAD", lambda: self.upload_cloud("edited"), tone="danger", padx=14, pady=10).pack(side="left", padx=6)
         self._button(flow, "RESTORE ORIGINALS", lambda: self.upload_cloud("restore"), padx=14, pady=10).pack(side="left", padx=6)
+        nmse_row = tk.Frame(page, bg=BG)
+        nmse_row.pack(fill="x", pady=(0, 6))
+        tk.Label(nmse_row, text="OR USE NMSE AS THE EDITOR:", bg=BG, fg=FAINT, font=_font(8, True)).pack(side="left", padx=(0, 10))
+        self._button(nmse_row, "EXPORT TO NMSE", lambda: self.nmse_action("export"), padx=12, pady=7,
+                     font_size=9).pack(side="left", padx=(0, 6))
+        self._button(nmse_row, "IMPORT FROM NMSE", lambda: self.nmse_action("import"), tone="success", padx=12, pady=7,
+                     font_size=9).pack(side="left", padx=6)
+        self._button(nmse_row, "OPEN NMSE EDITOR", self.open_nmse_editor_page, tone="ghost", padx=12, pady=7,
+                     font_size=9).pack(side="right")
         tk.Label(page, text="Close the game and let it finish syncing first. Open a downloaded save in the built-in Save Editor, "
-                            "edit and save it, then upload. Upload is refused when the cloud save changed since download.",
+                            "or use EXPORT TO NMSE / IMPORT FROM NMSE below. Edit and save it, then upload. Upload is refused "
+                            "when the cloud save changed since download.",
                  bg=BG, fg=MUTED, font=_font(9), wraplength=1000, justify="left").pack(anchor="w", pady=(0, 8))
 
         notes = tk.Frame(page, bg=PANEL, highlightthickness=1, highlightbackground=LINE)
@@ -1991,7 +2091,7 @@ class App(tk.Tk):
                 self.log(f"Verified cloud download: {folder} ({count} containers)", "ok")
                 messagebox.showinfo("Download complete",
                                     f"Downloaded {count} cloud container(s).\n\n{folder}\n\n"
-                                    "Click 2. OPEN IN SAVE EDITOR to edit the download, or edit files in its editable folder.", parent=self)
+                                    "Click 2. OPEN IN SAVE EDITOR to edit the download, or use EXPORT TO NMSE in the Save Editor tab.", parent=self)
             else:
                 self.log("Download cancelled.", "warn")
 
@@ -2047,7 +2147,200 @@ class App(tk.Tk):
     # ------------------------------------------------------------------ #
     def _pick_download_folder(self, title="Choose a download folder"):
         initial = Path(self.settings["backup_dir"]) / "xbox-cloud" / "downloads"
+        chosen = getattr(self, "_nmse_download_folder", None)
+        if chosen and Path(chosen).is_dir():
+            initial = Path(chosen)
         return filedialog.askdirectory(parent=self, title=title, initialdir=initial)
+
+    def _remember_nmse_folder(self, folder):
+        self._nmse_download_folder = Path(folder)
+        self.settings["last_nmse_download"] = str(self._nmse_download_folder)
+        save_settings(self.settings)
+        self._refresh_nmse_panel()
+
+    def choose_nmse_folder(self):
+        folder = self._pick_download_folder("Choose a cloud download folder for NMSE")
+        if not folder:
+            return
+        self._remember_nmse_folder(folder)
+        self._set_nmse_editor_text(self._nmse_intro_text() + f"\nSelected download:\n{folder}\n")
+        self.log(f"NMSE download folder: {folder}", "ok")
+
+    def open_nmse_editor_page(self):
+        self._show_page("editor")
+        self._set_editor_mode("nmse")
+
+    def open_nmse_export_folder(self):
+        folder = self._nmse_download_folder
+        if not folder:
+            messagebox.showinfo("Choose a download",
+                                "Click CHOOSE DOWNLOAD and select a cloud download folder first.", parent=self)
+            return
+        out = Path(folder) / "nmse"
+        if not out.is_dir():
+            messagebox.showinfo("Export first",
+                                f"No nmse folder exists yet in:\n\n{folder}\n\nClick 1. EXPORT TO NMSE first.", parent=self)
+            return
+        self._open_path(out)
+
+    def _set_nmse_editor_text(self, text: str):
+        if not hasattr(self, "nmse_editor_text"):
+            return
+        self.nmse_editor_text.configure(state="normal")
+        self.nmse_editor_text.delete("1.0", "end")
+        self.nmse_editor_text.insert("end", text)
+        self.nmse_editor_text.configure(state="disabled")
+
+    def _set_nmse_text_both(self, text: str):
+        self._set_nmse_editor_text(text)
+        if hasattr(self, "nms_text"):
+            self._set_nms_text(text)
+
+    def nmse_action(self, action, folder=None):
+        from .nms_cloud import nmse
+        if folder is None:
+            folder = self._nmse_download_folder
+        if not folder:
+            folder = self._pick_download_folder("Choose a cloud download folder for NMSE")
+            if not folder:
+                return
+        try:
+            folder = str(Path(folder).resolve())
+            self._remember_nmse_folder(folder)
+            if action == "export":
+                out = nmse.export(folder)
+                text = ("Exported decoded saves for NMSE.\n\n"
+                        f"Download: {folder}\nNMSE folder: {out}\n\n"
+                        "In NMSE, open this folder:\n"
+                        f"{out}\n\n"
+                        "Edit and save there, then click 2. COMPARE ORIGINAL VS MODIFIED and 3. IMPORT EDITED SAVES.")
+                self._set_nmse_text_both(text)
+                self.log(f"Exported decoded saves for NMSE: {out}", "ok")
+                messagebox.showinfo("Exported for NMSE",
+                                    f"In NMSE, open this folder:\n\n{out}\n\n"
+                                    "Edit and save there, then use IMPORT EDITED SAVES in the NMSE editor.", parent=self)
+                self._open_path(out)
+            elif action == "compare":
+                report = nmse.compare(folder)
+                text = nmse.render_compare_text(report)
+                self._set_nmse_text_both(text)
+                self.log(f"NMSE comparison: {len(report['changed'])} changed, {len(report['missing'])} missing, "
+                         f"{len(report['invalid_json'])} invalid JSON file(s).",
+                         "ok" if report["can_import"] else "warn")
+                self._show_text_dialog("Compare original vs modified", text)
+            elif action == "import":
+                report = nmse.compare(folder)
+                if report["missing"]:
+                    message = "Files are missing from the nmse folder:\n\n" + "\n".join(report["missing"])
+                    self._set_nmse_text_both(nmse.render_compare_text(report))
+                    messagebox.showerror("Files missing", message, parent=self)
+                    return
+                if report["invalid_json"]:
+                    first = report["invalid_json"][0]
+                    messagebox.showerror("Invalid JSON in NMSE edit",
+                                         f"{first['relative']}\n\n{first['error']}\n\nNothing was imported. Fix the file in NMSE and save again.",
+                                         parent=self)
+                    return
+                if not report["changed"]:
+                    messagebox.showinfo("No changes", "NMSE has not changed any file. Did you save in NMSE?", parent=self)
+                    return
+                lines = [f"{item['relative']}  ({item['original_size']} -> {item['edited_size']} bytes)"
+                         for item in report["files"] if item["changed"]]
+                if not messagebox.askyesno("Import NMSE edits",
+                                           "Import these changed files into the download?\n\n" + "\n".join(lines) +
+                                           "\n\nA timestamped backup of the original files is created first. Continue?",
+                                           parent=self, icon="warning"):
+                    return
+                result = nmse.import_edits_detailed(folder)
+                text = ("NMSE edits imported:\n" + "\n".join(f"  {name}" for name in result["changed"]) +
+                        f"\n\nBackup: {result['backup']}")
+                self._set_nmse_text_both(text)
+                self.log("NMSE edits imported: " + ", ".join(result["changed"]) + f" (backup: {result['backup']})", "ok")
+                messagebox.showinfo("Imported", "Imported:\n" + "\n".join(result["changed"]) +
+                                    f"\n\nEditable-file backup:\n{result['backup']}\n\nNow click 3. UPLOAD and pick the same download.", parent=self)
+            else:
+                raise ValueError(f"Unknown NMSE action: {action}")
+            self._refresh_nmse_panel()
+        except Exception as exc:
+            self.log(f"NMSE {action} failed: {exc}", "error")
+            messagebox.showerror(f"NMSE {action} failed", redact(exc), parent=self)
+
+    def locate_nmse(self):
+        path = filedialog.askopenfilename(parent=self, title="Locate No Man's Sky Save Editor (NMSE)",
+                                          initialdir=self.settings.get("nmse_dir", str(Path.home())),
+                                          filetypes=[("Windows applications", "*.exe"), ("All files", "*.*")])
+        if not path:
+            return
+        ok, message = self._validate_nmse_path(path)
+        if not ok:
+            messagebox.showerror("Invalid NMSE executable", message, parent=self)
+            return
+        self.settings["nmse_executable"] = path
+        self.settings["nmse_dir"] = str(Path(path).parent)
+        save_settings(self.settings)
+        self._refresh_nmse_panel()
+        self.log(f"NMSE executable configured: {path}", "ok")
+        if "does not contain" in message:
+            messagebox.showwarning("Check the file", message, parent=self)
+        self._refresh_dashboard()
+
+    @staticmethod
+    def _validate_nmse_path(path):
+        from .nms_cloud import nmse
+        return nmse.validate_executable(path)
+
+    def detect_nmse_action(self):
+        from .nms_cloud import nmse
+        extra = [self.settings.get("nmse_executable", "")]
+
+        def work():
+            return nmse.detect_nmse(extra)
+
+        def done(found, error):
+            if error:
+                messagebox.showerror("NMSE detection failed", str(error), parent=self)
+                return
+            if not found:
+                messagebox.showinfo("NMSE not detected",
+                                    "No NMSE executable was found in the usual folders.\n\n"
+                                    "Install NMSE from its official releases page, then use LOCATE NMSE EXECUTABLE.", parent=self)
+                return
+            if len(found) == 1:
+                chosen = found[0]
+            else:
+                chosen = self._choose_nmse(found)
+            if chosen:
+                self.settings["nmse_executable"] = str(chosen)
+                self.settings["nmse_dir"] = str(chosen.parent)
+                save_settings(self.settings)
+                self._refresh_nmse_panel()
+                self.log(f"NMSE detected: {chosen}", "ok")
+                self._refresh_dashboard()
+
+        self._run_task(work, done, "Detecting NMSE\u2026")
+
+    def _choose_nmse(self, found):
+        labels = [str(p) for p in found]
+        result = self._choose_dialog("NMSE executables found", "Choose the NMSE executable to use:", labels,
+                                     confirm_label="USE THIS NMSE")
+        if result["index"] is None:
+            return None
+        return found[result["index"]]
+
+    def launch_nmse(self):
+        path = self.settings.get("nmse_executable", "")
+        ok, message = self._validate_nmse_path(path)
+        if not ok:
+            messagebox.showinfo("NMSE not configured", message + "\n\nUse LOCATE NMSE EXECUTABLE first.", parent=self)
+            return
+        try:
+            subprocess.Popen([path], cwd=str(Path(path).parent))
+            self.log(f"Launched NMSE: {path}", "ok")
+            self._set_nmse_editor_text(
+                self._nmse_intro_text() + f"\nLaunched NMSE: {path}\n"
+                "Open the exported nmse folder in NMSE, edit and save, then import here.\n")
+        except Exception as exc:
+            messagebox.showerror("Could not launch NMSE", redact(exc), parent=self)
 
     def editor_open_download(self):
         """Open one editable save file from a cloud download in the built-in editor."""
@@ -2113,13 +2406,14 @@ class App(tk.Tk):
     # ------------------------------------------------------------------ #
     def _build_nms(self, page):
         self._page_header(page, "SAVE TOOLS",
-                          "Inspect encoded save files, open them in the built-in graphical Save Editor, validate JSON and "
-                          "scan decoded saves. No separate editor is required.")
+                          "Inspect encoded save files, open them in the built-in graphical Save Editor, use NMSE as an "
+                          "external editor, validate JSON and scan decoded saves.")
         row = tk.Frame(page, bg=BG)
         row.pack(fill="x", pady=(0, 4))
         self._button(row, "OPEN SAVE IN EDITOR", self.open_save, primary=True).pack(side="left", padx=(0, 6))
         self._button(row, "OPEN DOWNLOAD IN EDITOR", self.editor_open_download, tone="success").pack(side="left", padx=6)
         self._button(row, "INSPECT SAVE FILE", self.inspect_save_file_dialog, tone="gold").pack(side="left", padx=6)
+        self._button(row, "OPEN NMSE EDITOR", self.open_nmse_editor_page).pack(side="left", padx=6)
         self._button(row, "OPEN DOWNLOADS", self.open_downloads_folder, tone="ghost").pack(side="right")
         self.tools_hint = tk.StringVar(
             value="Built-in decoder: Xbox HGSAVEV2, NMS LZ4 stream, raw LZ4, plain JSON and JSON files. "
@@ -2150,8 +2444,13 @@ class App(tk.Tk):
             "2. Click OPEN DOWNLOAD IN EDITOR (or OPEN SAVE IN EDITOR) and choose a save file.\n"
             "3. Use the GRAPHICAL sections or RAW JSON to edit. Click SAVE (or APPLY CHANGES first).\n"
             "   XCSE decodes the file, validates it, makes a timestamped backup and writes it back in the same format.\n"
-            "4. Use Xbox Cloud Sync -> UPLOAD and pick the same download. Upload checks for cloud changes first.\n"
+            "4. Use Xbox Cloud Sync -> 3. UPLOAD and pick the same download. Upload checks for cloud changes first.\n"
             "5. Validate JSON or scan a decoded save folder with read-only diagnostics at any time.\n\n"
+            "NMSE EDITOR WORKFLOW (OPTIONAL EXTERNAL EDITOR)\n"
+            "Open Save Editor -> NMSE or click OPEN NMSE EDITOR. Configure or detect an installed NMSE executable, "
+            "choose a download, click 1. EXPORT TO NMSE, open the nmse folder in NMSE, edit and save, click "
+            "2. COMPARE ORIGINAL VS MODIFIED, then 3. IMPORT EDITED SAVES. Import makes a verified backup first.\n"
+            "NMSE is a separate AGPL-3.0 project and is not bundled or redistributed by XCSE.\n\n"
             "BUILT-IN SAVE EDITOR\n"
             "Opens Xbox HGSAVEV2, NMS LZ4 stream, raw LZ4 blocks, plain JSON save payloads and ordinary JSON files.\n"
             "The graphical sections cover save overview, player values and currencies, starships, multi-tools, "
@@ -2769,8 +3068,9 @@ class App(tk.Tk):
         about = (
             "Back up, inspect, edit and recover Xbox game saves.\n"
             "Save Library: local Xbox save discovery, SHA-256 backups, verification and safe restore.\n"
-            "Save Editor: full graphical No Man's Sky save editor with raw JSON fallback, built-in save decoder "
-            "and encoder, validation, tree view, search and replace, undo/redo, comparison and backups.\n"
+            "Save Editor: full graphical No Man's Sky save editor with raw JSON fallback, optional NMSE editor "
+            "hand-off, built-in save decoder and encoder, validation, tree view, search and replace, undo/redo, "
+            "comparison and backups.\n"
             "Save Tools: inspect encoded saves, validate JSON and scan decoded saves.\n"
             "Settlement Recovery: owner diagnostics and guarded, previewed Owner metadata repair.\n\n"
             "Xbox Cloud Sync is experimental. It uses the Xbox app's own signed-in account through the "
@@ -2779,7 +3079,8 @@ class App(tk.Tk):
             "logo and does not imply endorsement.\n\n"
             "nms_cloud is adapted from Save Garage by its contributors, including LotteWS's Xbox cloud work, "
             "under GPL-3.0. Save format documentation and field-name mapping data come from MBINCompiler "
-            "(mapping.json, LGPL-3.0); see the bundled NOTICE and LGPL-3.0 files. NMSE is not bundled or required.\n"
+            "(mapping.json, LGPL-3.0); see the bundled NOTICE and LGPL-3.0 files. NMSE is optional and is not "
+            "bundled or redistributed; XCSE can detect, launch and exchange saves with an installed NMSE copy.\n"
             "Save structure references: MBINCompiler (mapping.json, GcSettlementState.cs, GcDiscoveryOwner.cs)."
         )
         tk.Label(win, text=about, bg=BG, fg=MUTED, font=_font(8), justify="left", wraplength=560).pack(padx=30, pady=(4, 10))

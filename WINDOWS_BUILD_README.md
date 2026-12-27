@@ -1,11 +1,12 @@
-# XCSE 24.0.2 — Windows EXE and Installer build guide
+# XCSE 24.0.3 — Windows EXE and Installer build guide
 
 This guide builds the Windows application folder (`dist\XCSE\XCSE.exe`) and the Windows
-installer (`Output\XCSE_v24.0.2_Setup.exe`) for **XCSE - Xbox Cloud Save Editor 24.0.2** by
+installer (`Output\XCSE_v24.0.3_Setup.exe`) for **XCSE - Xbox Cloud Save Editor 24.0.3** by
 **Dagger Development Team** (© 2026 Dagger Development Team).
 
-XCSE 24.0.2 includes the full graphical No Man's Sky save editor and its save decoder and
-encoder. No NMSE or other third-party editor is required.
+XCSE 24.0.3 includes the full graphical No Man's Sky save editor, its save decoder and
+encoder, and an optional **NMSE** editor view for an installed NMSE copy. No NMSE or other
+third-party editor is required for the built-in editor.
 
 ## Requirements on the Windows build computer
 
@@ -32,7 +33,7 @@ all backend modules into `dist\XCSE`.
    - compiles `installer\XCSE.iss` and checks the output.
 4. Outputs:
    - `dist\XCSE\XCSE.exe` — portable app. Keep the whole `dist\XCSE` folder together.
-   - `Output\XCSE_v24.0.2_Setup.exe` — installer.
+   - `Output\XCSE_v24.0.3_Setup.exe` — installer.
    - `Output\XCSE-Setup.exe` — identical copy of the same installer.
 
 To build only the application folder, run `build_exe.bat`.
@@ -45,9 +46,9 @@ Install Inno Setup 6 and run it again.
 
 `installer\XCSE.iss` (Inno Setup 6) sets:
 
-- Name `XCSE - Xbox Cloud Save Editor`, version `24.0.2`, publisher `Dagger Development Team`,
+- Name `XCSE - Xbox Cloud Save Editor`, version `24.0.3`, publisher `Dagger Development Team`,
   copyright `© 2026 Dagger Development Team` (also in the setup file version resource
-  `24.0.2.0`);
+  `24.0.3.0`);
 - install folder `{autopf}\XCSE`; x64 mode; minimum Windows 10; admin install;
 - GPL-3.0 license page;
 - Start menu group **XCSE** with the app, the user guide and an uninstall shortcut;
@@ -74,34 +75,39 @@ user; it is not removed by the uninstaller.
   `assets\xcse.ico`, `assets\xcse_logo.png`, `title_metadata.json` and template; icon
   `assets\xcse.ico`; version resource `version_info.txt`; UPX off.
 - `version_info.txt` — Windows file properties: CompanyName `Dagger Development Team`,
-  ProductName `XCSE - Xbox Cloud Save Editor`, FileVersion `24.0.2.0`, ProductVersion
-  `24.0.2`, LegalCopyright `© 2026 Dagger Development Team`, OriginalFilename `XCSE.exe`.
+  ProductName `XCSE - Xbox Cloud Save Editor`, FileVersion `24.0.3.0`, ProductVersion
+  `24.0.3`, LegalCopyright `© 2026 Dagger Development Team`, OriginalFilename `XCSE.exe`.
 - `assets\xcse.ico` — custom glitch emblem with 16, 32, 48, 64 and 256 px images
   (regenerate with `py tools\make_icon.py`).
 
 ## Check the build on Windows
 
 1. Start `dist\XCSE\XCSE.exe` from a PC **without** Python installed (or from a folder where
-   `py` is not on PATH). The window must open and show `XCSE - Xbox Cloud Save Editor 24.0.2`
-   with the `VERSION 24.0.2` badge.
-2. Open **ABOUT** and check version 24.0.2, publisher and copyright.
+   `py` is not on PATH). The window must open and show `XCSE - Xbox Cloud Save Editor 24.0.3`
+   with the `VERSION 24.0.3` badge.
+2. Open **ABOUT** and check version 24.0.3, publisher and copyright.
 3. Right-click `XCSE.exe` → Properties → Details: check product name, file version
-   `24.0.2.0`, copyright.
+   `24.0.3.0`, copyright.
 4. Open **Save Editor** and check the **GRAPHICAL** and **RAW JSON** views, the section list
    and **All values**. Open a copied `.hg` or downloaded editable save, make a small change,
    click **APPLY CHANGES**, then **SAVE**. Confirm that a timestamped backup is created under
    `<backup folder>\editor-backups\` and that the save still loads in the game. **The editor
    and built-in codec were not tested with a real game save during preparation.**
-5. Run `Output\XCSE_v24.0.2_Setup.exe`; install with the default options; check the Start
+5. Click **NMSE** in **Save Editor**. Check **DETECT NMSE**, **LOCATE NMSE EXECUTABLE…**,
+   **LAUNCH NMSE**, **CHOOSE DOWNLOAD…**, **1. EXPORT TO NMSE**, **2. COMPARE ORIGINAL VS
+   MODIFIED**, **3. IMPORT EDITED SAVES** and **OPEN NMSE FOLDER**. Use an installed NMSE
+   copy and a disposable download. **The NMSE view was not run with real NMSE during
+   preparation.**
+6. Run `Output\XCSE_v24.0.3_Setup.exe`; install with the default options; check the Start
    menu entries, the optional desktop shortcut, the uninstaller, and that the app starts from
    the Start menu.
-6. Run `py -m unittest discover -s tests -t . -v` (the GUI smoke tests run when Tkinter and a
+7. Run `py -m unittest discover -s tests -t . -v` (the GUI smoke tests run when Tkinter and a
    display exist).
 
 ## Current release limitation
 
-The source snapshot for 24.0.2 was prepared and tested on Linux. **`XCSE.exe` and
-`XCSE_v24.0.2_Setup.exe` were not compiled there** (PyInstaller cannot cross-compile for
+The source snapshot for 24.0.3 was prepared and tested on Linux. **`XCSE.exe` and
+`XCSE_v24.0.3_Setup.exe` were not compiled there** (PyInstaller cannot cross-compile for
 Windows, and Inno Setup needs Windows). The files above are the complete build inputs; run
 this guide on Windows to produce the binaries. See `TESTING_REPORT.md`.
 
@@ -109,12 +115,13 @@ this guide on Windows to produce the binaries. See `TESTING_REPORT.md`.
 
 - Cloud download and upload are experimental. The Xbox app and a signed-in Xbox account are
   still needed on the user's PC; the installer does not add Xbox credentials or services.
-- NMSE is not required, bundled or redistributed. The Save Editor tab uses XCSE's own
-  decoder, encoder and interface. MBINCompiler `mapping.json` is bundled under LGPL-3.0 for
-  readable field names; see `xbox_save_editor\data\NOTICE.txt` and
+- NMSE is optional and is not bundled or redistributed. The built-in Save Editor uses
+  XCSE's own decoder, encoder and interface; the optional NMSE view detects, launches and
+  exchanges saves with an installed NMSE copy. MBINCompiler `mapping.json` is bundled under
+  LGPL-3.0 for readable field names; see `xbox_save_editor\data\NOTICE.txt` and
   `LICENSE-LGPL-3.0.txt`.
 - Test with a disposable save or a test account. Keep independent backups.
 
 ---
 
-XCSE - Xbox Cloud Save Editor · Version 24.0.2 · © 2026 Dagger Development Team
+XCSE - Xbox Cloud Save Editor · Version 24.0.3 · © 2026 Dagger Development Team

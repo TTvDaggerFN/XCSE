@@ -3,6 +3,49 @@
 All notable changes to **XCSE - Xbox Cloud Save Editor** by **Dagger Development Team**.
 This project follows a simple version scheme. Copyright © 2026 Dagger Development Team.
 
+## [24.0.3] - 2026-12-27
+
+NMSE is now available as an optional external editor inside the Save Editor tab, next to
+the built-in graphical and raw JSON views.
+
+### Added
+
+- **NMSE editor view** in the **Save Editor** tab (`NMSE` toolbar button): instructions,
+  executable detection, manual executable selection, launch, download selection and
+  export/compare/import workflow.
+  - **DETECT NMSE**, **LOCATE NMSE EXECUTABLE…**, **LAUNCH NMSE**, **GET NMSE**.
+  - **CHOOSE DOWNLOAD…**, **OPEN DOWNLOADS**, **OPEN NMSE FOLDER**.
+  - **1. EXPORT TO NMSE** copies a download's editable saves to `<download>\nmse`.
+  - **2. COMPARE ORIGINAL VS MODIFIED** shows changed, missing and invalid files.
+  - **3. IMPORT EDITED SAVES** validates JSON, refuses missing or malformed files, creates
+    a timestamped verified backup in `<download>\nmse-backups`, writes changed files
+    atomically, reads them back and rolls back on failure.
+- Cloud Sync page: **EXPORT TO NMSE**, **IMPORT FROM NMSE** and **OPEN NMSE EDITOR**
+  actions next to the built-in Save Editor workflow.
+- Dashboard: **NMSE EDITOR** status card and quick action.
+- Save Tools page: **OPEN NMSE EDITOR** button and NMSE workflow help.
+- `xbox_save_editor/nms_cloud/nmse.py` is again used by the GUI. XCSE still does not bundle
+  or redistribute NMSE.
+
+### Changed
+
+- Save Editor header, toolbar and dashboard describe NMSE as an optional editor. The
+  built-in graphical editor, raw JSON editor and built-in codec are unchanged.
+- Version bumped to **24.0.3** in metadata, installer, spec, build scripts, source package,
+  docs and tests.
+- `tests/test_ui_static.py` now requires both the built-in editor wiring and the NMSE editor
+  wiring; `tests/test_ui_smoke.py` switches to NMSE mode and back when Tkinter and a display
+  exist.
+
+### Notes and limits
+
+- XCSE does not include NMSE. The real NMSE program was not available in the build
+  environment; the GUI was checked by compilation and static tests only. Test export,
+  launch, compare and import with an installed NMSE copy on Windows.
+- The Tkinter GUI was not opened in the Linux build environment (no Tkinter/display).
+  Verify the NMSE panel layout on Windows.
+- Windows EXE and installer were not compiled in the Linux build environment.
+
 ## [24.0.2] - 2026-12-25
 
 Full graphical No Man's Sky save editor in the Editor tab, with a built-in save decoder and
@@ -205,4 +248,4 @@ module, hardened file handling, and set version 24.0.1 everywhere.
 
 ---
 
-© 2026 Dagger Development Team · XCSE - Xbox Cloud Save Editor · Version 24.0.2
+© 2026 Dagger Development Team · XCSE - Xbox Cloud Save Editor · Version 24.0.3
