@@ -77,11 +77,12 @@ def first(raw, *keys):
 
 
 def missing_ids(raw):
-    """The ids a Title Hub entry for NMS lacks (or gives in a form that isn't NMS's): 'scid', 'pfn'."""
+    """The ids a Title Hub entry for the active game lacks (or gives in a form that isn't the game's): 'scid', 'pfn'."""
     out = []
     scid = first(raw, 'scid', 'serviceConfigId', 'service_config_id')
     try:
-        ok = str(uuid.UUID(scid)).endswith(GTA6_SCID_SUFFIX)
+        parsed = str(uuid.UUID(scid))
+        ok = bool(parsed) and bool(GTA6_SCID_SUFFIX) and parsed.endswith(GTA6_SCID_SUFFIX)
     except ValueError:
         ok = False
     if not ok:
@@ -98,12 +99,16 @@ def played(raw):
 
 
 def gta6_target(raw, xuid):
-    """NMS's target from its Title Hub entry (or {}), with what the entry left out filled from NMS's own ids.
-    Returns (target, [what was filled])."""
+    """The active game's target from its Title Hub entry (or {}), with what the entry left out filled from known ids.
+    Returns (target, [what was filled]). A game with no known SCID (Schedule I) needs the SCID from Title Hub."""
     raw = raw if isinstance(raw, dict) else {}
     gaps = missing_ids(raw) if raw else ['scid', 'pfn']
+    scid = GTA6_SCID if 'scid' in gaps else first(raw, 'scid', 'serviceConfigId', 'service_config_id')
+    if 'scid' in gaps and not scid:
+        raise ToolError("Xbox Title Hub did not return a SCID for " + GTA6_NAME +
+                        ". Start the game once on this account, then try again.")
     entry = {'name': first(raw, 'name') or GTA6_NAME, 'titleId': GTA6_TITLE_ID,
-             'scid': GTA6_SCID if 'scid' in gaps else first(raw, 'scid', 'serviceConfigId', 'service_config_id'),
+             'scid': scid,
              'pfn': GTA6_PFN if 'pfn' in gaps else first(raw, 'pfn', 'packageFamilyName'),
              'raw_titlehub_entry': raw}
     target = require_gta6(target_metadata(entry))
@@ -198,13 +203,13 @@ def summary(report, gamertag=''):
     if not report:
         return ''
     parts = ['account ' + gamertag if gamertag else '',
-             'game history: %s titles in %s page(s)%s, NMS %s' % (
+             'game history: %s titles in %s page(s)%s, %s %s' % (
                  report.get('titles', 0), report.get('pages', 0),
                  '' if report.get('history', 'ok') == 'ok' else ' (%s)' % report['history'],
-                 'listed' if report.get('inHistory') else 'not listed'),
+                 GTA6_NAME, 'listed' if report.get('inHistory') else 'not listed'),
              HIDDEN.get(report.get('hidden'), '') if not report.get('inHistory') else '',
              'history may be cut short' if report.get('truncated') and not report.get('inHistory') else '',
              'direct lookup: ' + str(report['lookup']) if report.get('lookup') else '',
-             'NMS ids filled in: ' + '+'.join(report['filled']) if report.get('filled') else '',
-             'named NMS under title ID ' + ','.join(report['named']) if report.get('named') else '']
+             '%s ids filled in: ' % GTA6_NAME + '+'.join(report['filled']) if report.get('filled') else '',
+             'named %s under title ID ' % GTA6_NAME + ','.join(report['named']) if report.get('named') else '']
     return '; '.join(p for p in parts if p)

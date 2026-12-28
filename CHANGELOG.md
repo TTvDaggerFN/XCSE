@@ -3,6 +3,52 @@
 All notable changes to **XCSE - Xbox Cloud Save Editor** by **Dagger Development Team**.
 This project follows a simple version scheme. Copyright © 2026 Dagger Development Team.
 
+## [24.0.5] - 2026-12-28
+
+Built-in **Schedule I** save support.
+
+### Added
+
+- **Schedule I save support** in the built-in Save Editor (`xbox_save_editor/schedule_one.py`):
+  - **OPEN SCHEDULE I SAVE…** in Save Tools finds local PC saves in
+    `%USERPROFILE%\AppData\LocalLow\TVGS\Schedule I\Saves\<account>\SaveGame_1` to
+    `SaveGame_5` (and older layouts with slots directly under `Saves`), shows organisation,
+    game version, modified time and JSON file count, and can browse for a `SaveGame_N`
+    folder. Choose a file (`Money.json`, `Rank.json`, `Time.json`, `Game.json`,
+    `Metadata.json`, `Players/Player_0/Inventory.json`, `Players/Player_0/Player.json` or
+    another JSON file).
+  - **Graphical forms** for Money (`OnlineBalance`, `Networth`, `LifetimeEarnings`,
+    `WeeklyDepositSum`), Rank and XP, Time and play time, Game and organisation
+    (`OrganisationName`, `Seed`, `Settings.ConsoleEnabled`), Metadata (dates, versions,
+    `PlayTutorial`) and player cash (`CashBalance` of the first `CashData` item, stored as an
+    object or as JSON text inside a string). All values and RAW JSON are available for every
+    file.
+  - Any Schedule I JSON file is detected automatically when opened with **OPEN SAVE**;
+    **INSPECT SAVE FILE** adds Schedule I detail lines.
+  - Saves use the existing strict JSON validation, timestamped backup, atomic write,
+    read-back check and rollback.
+- **Schedule I Xbox cloud preset** in the built-in game list: Title ID `2096160122`
+  (`0x7cf0dd7a`), PFN `TylersVideoGameStudio.ScheduleI_fqd73tm7teh7p`. The public SCID is
+  not known, so download reads it from Xbox Title Hub and validates the `7cf0dd7a` suffix.
+  Upload uses the SCID recorded by the download target.
+
+### Changed
+
+- Version bumped to **24.0.5** in metadata, installer, spec, build scripts, source package,
+  docs and tests.
+- `XCSE.spec` includes `xbox_save_editor.schedule_one` as a hidden import.
+- Save Tools, Save Editor header, Dashboard, About and Xbox Cloud Sync notes mention
+  Schedule I.
+
+### Notes and limits
+
+- Schedule I forms were checked against public Schedule I save files and automated tests
+  only. They were not tested with a real save loaded in the game.
+- The Schedule I Xbox cloud SCID is read at run time. Real Xbox cloud download/upload for
+  Schedule I, and the layout of its cloud containers, were not tested.
+- The Tkinter GUI was not opened in the Linux build environment (no Tkinter/display).
+- Windows EXE and installer were not compiled in the Linux build environment.
+
 ## [24.0.3] - 2026-12-27
 
 NMSE is now available as an optional external editor inside the Save Editor tab, next to
@@ -248,4 +294,4 @@ module, hardened file handling, and set version 24.0.1 everywhere.
 
 ---
 
-© 2026 Dagger Development Team · XCSE - Xbox Cloud Save Editor · Version 24.0.3
+© 2026 Dagger Development Team · XCSE - Xbox Cloud Save Editor · Version 24.0.5

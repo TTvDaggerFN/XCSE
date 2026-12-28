@@ -1,12 +1,13 @@
 # XCSE - Xbox Cloud Save Editor
 
-**Version 24.0.3** · Publisher: **Dagger Development Team** · Copyright **© 2026 Dagger Development Team**
+**Version 24.0.5** · Publisher: **Dagger Development Team** · Copyright **© 2026 Dagger Development Team**
 
 Back up, inspect, edit and transfer Xbox saves from a Windows PC, with a focus on
-*No Man's Sky*. XCSE 24.0.3 includes a full graphical No Man's Sky save editor in the
-**Save Editor** tab with its own save decoder and encoder, and an optional **NMSE** editor
-view for an installed NMSE copy. No NMSE or other third-party editor is needed for the
-built-in editor. XCSE keeps a SHA-256 verified backup before it changes or restores a save.
+*No Man's Sky* and built-in support for **Schedule I**. XCSE 24.0.5 includes a full
+graphical No Man's Sky save editor in the **Save Editor** tab with its own save decoder and
+encoder, built-in Schedule I JSON save forms, and an optional **NMSE** editor view for an
+installed NMSE copy. No NMSE or other third-party editor is needed for the built-in editor.
+XCSE keeps a SHA-256 verified backup before it changes or restores a save.
 
 ![XCSE logo](assets/xcse_logo.png)
 
@@ -32,7 +33,7 @@ built-in editor. XCSE keeps a SHA-256 verified backup before it changes or resto
 11. [Tested and not tested](#tested-and-not-tested)
 12. [Project layout](#project-layout)
 13. [Credits and license](#credits-and-license)
-14. [Version 24.0.3](#version-2402)
+14. [Version 24.0.5](#version-2405)
 
 ---
 
@@ -44,12 +45,13 @@ built-in editor. XCSE keeps a SHA-256 verified backup before it changes or resto
 | Run the built app | Windows 10/11 x64. No separate Python install is needed; Python and Tkinter are bundled by PyInstaller. |
 | Xbox cloud features | Windows 10/11 x64, the **Xbox app** installed and signed in to the account that owns the save, and an internet connection. |
 | No Man's Sky save editing | **Built in** to the Save Editor tab. Optional **NMSE** editor view can detect, launch and exchange saves with an installed NMSE copy. No NMSE, MBINCompiler install or other third-party editor is needed for the built-in editor. |
+| Schedule I save editing | **Built in** to the Save Editor tab for local PC saves (`SaveGame_1` to `SaveGame_5`) and any Schedule I JSON file. No third-party editor is needed. |
 
 ## Install and start
 
 ### Option A - Installer (after you build it on Windows)
 
-1. Run `Output\XCSE_v24.0.3_Setup.exe` (an identical copy is also written as `Output\XCSE-Setup.exe`).
+1. Run `Output\XCSE_v24.0.5_Setup.exe` (an identical copy is also written as `Output\XCSE-Setup.exe`).
 2. Choose the install folder. The installer offers a **desktop shortcut** (optional) and adds
    **Start menu → XCSE** entries for the app, the user guide and the uninstaller.
 3. Start **XCSE - Xbox Cloud Save Editor** from the Start menu or desktop.
@@ -75,13 +77,13 @@ No third-party Python packages are needed to run XCSE. Tests use only the standa
 > Linux environment used to prepare this release. The build scripts, spec, icon and version
 > metadata are complete and tested for consistency; run `build_windows_installer.bat` on
 > Windows 10/11 to produce the real `dist\XCSE\XCSE.exe` and
-> `Output\XCSE_v24.0.3_Setup.exe`. See [Windows EXE and installer](#windows-exe-and-installer)
+> `Output\XCSE_v24.0.5_Setup.exe`. See [Windows EXE and installer](#windows-exe-and-installer)
 > and [TESTING_REPORT.md](TESTING_REPORT.md).
 
 ## Dashboard
 
 The window header shows the custom glitch emblem with a short animated glitch effect, the
-version badge **VERSION 24.0.3**, the cloud status badge and the publisher/copyright line.
+version badge **VERSION 24.0.5**, the cloud status badge and the publisher/copyright line.
 The left sidebar has six pages with custom icons and hover states:
 
 **Dashboard · Save Library · Save Editor · Xbox Cloud Sync · Save Tools · Settlement Recovery**
@@ -195,6 +197,48 @@ changed-line highlighting, search matches and the current match.
 > the LZ4 format, not against a real No Man's Sky save loaded in the game. Keep a backup and
 > test on a disposable save before uploading to Xbox cloud.
 
+### Schedule I save support
+
+Schedule I saves are plain UTF-8 JSON files. On Windows the game keeps up to five slots per
+account in `%USERPROFILE%\AppData\LocalLow\TVGS\Schedule I\Saves\<account>\SaveGame_1` to
+`SaveGame_5` (older saves can place the `SaveGame_N` folder directly under `Saves`).
+
+- Click **OPEN SCHEDULE I SAVE…** in the **Save Tools** tab (or **OPEN SAVE** in the Save
+  Editor and choose any Schedule I JSON file). XCSE finds local slots, shows the organisation
+  name, game version, modified time and JSON file count for each slot, and lets you choose a
+  `SaveGame_N` folder manually with **BROWSE FOR FOLDER…**.
+- Choose a file to edit: `Money.json`, `Rank.json`, `Time.json`, `Game.json`,
+  `Players/Player_0/Inventory.json`, `Players/Player_0/Player.json`, `Metadata.json` or any
+  other JSON file in the slot.
+- **Graphical forms** cover:
+  - **Money**: `OnlineBalance` (bank balance), `Networth`, `LifetimeEarnings`,
+    `WeeklyDepositSum`;
+  - **Rank and XP**: `Rank`, `Tier`, `XP`, `TotalXP` and optional `CurrentRank`;
+  - **Time and play time**: `TimeOfDay` (HHMM), `ElapsedDays`, `Playtime` (seconds);
+  - **Game and organisation**: `OrganisationName`, `Seed`, `Settings.ConsoleEnabled`;
+  - **Save metadata**: `CreationDate`, `LastPlayedDate`, `CreationVersion`,
+    `LastSaveVersion`, `PlayTutorial`;
+  - **Player cash**: `CashBalance` of the first `CashData` item in
+    `Players/Player_0/Inventory.json`. The item can be an object or JSON text inside a string;
+    XCSE edits it in place and keeps item order and other fields;
+  - **All values** and **RAW JSON** are available for every Schedule I file, including
+    arrays and other data types.
+- A Schedule I file is detected automatically when opened with **OPEN SAVE**. Unknown fields
+  stay in the file. **SAVE** uses the same strict JSON validation, timestamped backup, atomic
+  write, read-back check and rollback as other JSON saves.
+
+**Xbox cloud preset:** Schedule I is built into the game list of **Xbox Cloud Sync** with
+Title ID `2096160122` (`0x7cf0dd7a`) and package family name
+`TylersVideoGameStudio.ScheduleI_fqd73tm7teh7p` (Steam app ID `3164500`). The public SCID is
+not known, so XCSE reads it from Xbox Title Hub at download time and checks that it ends in
+`7cf0dd7a`. If Title Hub does not return a SCID, download stops with a clear message. Cloud
+save containers are not the same layout as local `SaveGame_N` folders; cloud download and
+upload for Schedule I are **unverified** and use the same experimental guarded path.
+
+> **Not yet validated in game:** Schedule I forms were checked against public Schedule I
+> save files and automated tests only. They were not tested with a save loaded in Schedule I
+> on Xbox or PC. Keep a backup and test on a disposable save before writing to a real save.
+
 ### NMSE editor view (optional)
 
 Click **NMSE** in the Save Editor toolbar (or **NMSE EDITOR** on the Dashboard or **OPEN NMSE
@@ -234,8 +278,10 @@ authentication, the cloud lock or conflict protection.
 ### Workflow
 
 1. **Pick a game.** *No Man's Sky* is built in (Title ID `964706972`, SCID
-   `29070100-b936-489a-bce8-b9af3980429c`). **ADD GAME…** lists games from your Xbox title
-   history; IDs are validated (decimal Title ID, UUID SCID, package family name `Name_PublisherId`).
+   `29070100-b936-489a-bce8-b9af3980429c`). **Schedule I** is also built in (Title ID
+   `2096160122`, PFN `TylersVideoGameStudio.ScheduleI_fqd73tm7teh7p`); its SCID is read from
+   Xbox Title Hub at download. **ADD GAME…** lists games from your Xbox title history; IDs
+   are validated (decimal Title ID, UUID SCID, package family name `Name_PublisherId`).
    The package family name (PFN) for No Man's Sky is read from Title Hub or the installed
    package at run time.
 2. **1. DOWNLOAD** shows the signed-in gamertag and asks for confirmation. It downloads all
@@ -278,6 +324,9 @@ needed for the built-in mode.
 
 - **OPEN SAVE IN EDITOR** and **OPEN DOWNLOAD IN EDITOR** open a save file, or one editable
   save from a cloud download, in the Save Editor tab.
+- **OPEN SCHEDULE I SAVE…** finds local Schedule I PC saves (`SaveGame_1` to `SaveGame_5`)
+  or lets you browse for a `SaveGame_N` folder, then opens a chosen JSON file in the Save
+  Editor tab.
 - **OPEN NMSE EDITOR** opens the optional NMSE editor view in the Save Editor tab.
 - **INSPECT SAVE FILE** decodes a save file read-only and shows its container format,
   encoding, file size, SHA-256, active player state, currencies, record and inventory
@@ -419,7 +468,7 @@ Build on **Windows 10/11 x64** with Python 3.10+ (with Tcl/Tk) and
 
 ```bat
 build_exe.bat                 :: PyInstaller → dist\XCSE\XCSE.exe (one-folder app)
-build_windows_installer.bat   :: PyInstaller + Inno Setup → Output\XCSE_v24.0.3_Setup.exe
+build_windows_installer.bat   :: PyInstaller + Inno Setup → Output\XCSE_v24.0.5_Setup.exe
 ```
 
 - Entry point: `run_xcse.py` (absolute imports; the frozen app starts here). Do not use
@@ -433,7 +482,7 @@ build_windows_installer.bat   :: PyInstaller + Inno Setup → Output\XCSE_v24.0.
   Start menu shortcuts, uninstaller with display icon; bundles `dist\XCSE\*` plus
   `README.md`, `CHANGELOG.md`, `TESTING_REPORT.md`, the GPL-3.0 license text and the
   MBINCompiler mapping notices in `docs\`).
-- Outputs: `dist\XCSE\XCSE.exe` and `Output\XCSE_v24.0.3_Setup.exe` (the batch also copies
+- Outputs: `dist\XCSE\XCSE.exe` and `Output\XCSE_v24.0.5_Setup.exe` (the batch also copies
   it to `Output\XCSE-Setup.exe`).
 - The built app carries Python, Tkinter and the standard library; end users need no Python
   install. The Xbox app and a signed-in account are still needed for cloud features.
@@ -449,11 +498,12 @@ Full results and limitations: [TESTING_REPORT.md](TESTING_REPORT.md).
 | --- | --- |
 | Save Library: discovery, backups, SHA-256 verify, restore, rollback, recovery | Automated tests passed on Linux with disposable folders; real `%LOCALAPPDATA%\Packages` scanning not exercised on Windows. |
 | Built-in save decoder/encoder: LZ4 blocks, HGSAVEV2, NMS LZ4 stream, raw LZ4, plain/JSON | Automated tests passed with synthetic saves and round-trips for every format, including a 600 KB multi-chunk payload and Latin-1 text. LZ4 was cross-checked against the `lz4` Python package during development; the released code uses only its own pure-Python LZ4 implementation. **No real game save was available to decode here.** |
+| Schedule I local discovery and JSON forms | Automated tests passed with temporary `SaveGame_N` folders and synthetic Schedule I JSON files (Money, Rank, Time, Game, Metadata, player inventory cash in string and object form, other data types, save with backup). Layout and field names were checked against public Schedule I save files. **Not tested with a real save in game and not tested with Xbox cloud Schedule I containers.** |
 | Save Editor: graphical sections, currency handling, All values tree, raw JSON, strict validation, duplicate keys, formatting, find/replace, diff, save with backup and rollback | Automated tests passed for the editor model, node operations, section discovery, currency conversion and save/read-back for all five formats. The Tkinter window itself was **not** opened in this environment (Tkinter and a display were not available); it was checked by compilation, imports and static option tests. |
 | Cloud download / upload | Tested only against a simulated in-memory server (conflict, lock, before/after backup, read-back, restore). **Not tested against live Xbox services.** |
 | Save Tools: inspect save, validate JSON, diagnostics scan | Automated tests passed with synthetic files. |
 | Settlement diagnostics and repair | Automated tests passed with synthetic saves that follow the MBINCompiler structure. **No actual decoded save from a game was available.** The in-game cause of the message is not documented. |
-| Windows `XCSE.exe` and `XCSE_v24.0.3_Setup.exe` | **Not built in this environment** (Linux, no Windows toolchain, no Wine or Inno Setup). Build them on Windows with the scripts above. |
+| Windows `XCSE.exe` and `XCSE_v24.0.5_Setup.exe` | **Not built in this environment** (Linux, no Windows toolchain, no Wine or Inno Setup). Build them on Windows with the scripts above. |
 | Visual appearance of the GUI | Not viewed (no display/Tkinter here). The interface code passes compilation and import checks; review the look on Windows. |
 
 ## Project layout
@@ -461,6 +511,7 @@ Full results and limitations: [TESTING_REPORT.md](TESTING_REPORT.md).
 ```
 xbox_save_editor/            application (GUI, core, Save Editor model, JSON editor, cloud status, logging)
   save_editor.py             graphical save model: sections, fields, tree operations, backup save
+  schedule_one.py            Schedule I save support: local slot discovery, detection, forms, summary
   nms_cloud/                 Xbox cloud backend (adapted from Save Garage), codec, diagnostics, settlements
     save_codec.py            pure-Python LZ4, HGSAVEV2 / NMS LZ4 / raw LZ4 / plain / JSON decoder and encoder
     settlements.py           settlement inspection, preview, guarded repair, backup compare/restore
@@ -507,19 +558,28 @@ py -m unittest discover -s tests -t . -v
   endorsement by Microsoft or Hello Games. "Xbox", "Xbox Cloud Save Editor" usage and
   "No Man's Sky" are used descriptively; all trademarks belong to their owners.
 
-## Version 24.0.3
+## Version 24.0.5
 
-Version 24.0.3 adds **NMSE** as an optional external editor inside the Save Editor tab.
+This release adds built-in **Schedule I** support to the Save Editor (local
+`SaveGame_1` to `SaveGame_5` discovery, Money, Rank, Time, Game, Metadata and player-cash
+forms, All values and RAW JSON) and a built-in Schedule I preset for Xbox Cloud Sync whose
+SCID is read from Xbox Title Hub at download.
+
+Version 24.0.3 added **NMSE** as an optional external editor inside the Save Editor tab.
 The **NMSE** view detects and launches an installed NMSE copy, exports a cloud download to
 its `nmse` folder, compares the original and modified files, and imports edits with JSON
 validation, a verified timestamped backup, atomic writes and rollback. Cloud Sync adds
 **EXPORT TO NMSE** and **IMPORT FROM NMSE**; the Dashboard and Save Tools open the NMSE
 editor view directly. The built-in graphical editor, raw JSON view and save codec from
-24.0.3 are unchanged, and XCSE still does not bundle or redistribute NMSE.
+24.0.2 are unchanged, and XCSE still does not bundle or redistribute NMSE.
 
 Version, product name, publisher and copyright are the same in the window title, header
 badge, About dialog, `xbox_save_editor/__init__.py`, `pyproject.toml`, `version_info.txt`,
 `installer/XCSE.iss`, `XCSE.spec`, the build scripts, `README.md`, `CHANGELOG.md` and
 `TESTING_REPORT.md` — checked by `tests/test_release_metadata.py`.
 
-See [CHANGELOG.md](CHANGELOG.md) for the full 24.0.3 change list.
+See [CHANGELOG.md](CHANGELOG.md) for the full 24.0.5 change list.
+
+---
+
+© 2026 Dagger Development Team · XCSE - Xbox Cloud Save Editor · Version 24.0.5

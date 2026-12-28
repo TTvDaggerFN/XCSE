@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec for XCSE - Xbox Cloud Save Editor 24.0.3.
+"""PyInstaller spec for XCSE - Xbox Cloud Save Editor 24.0.5.
 
 Build on Windows 10/11 x64 with:
     py -m PyInstaller --noconfirm --clean XCSE.spec
@@ -19,6 +19,7 @@ NMS_MODULES = [
 ]
 hiddenimports = ["xbox_save_editor.nms_cloud." + name for name in NMS_MODULES] + [
     "xbox_save_editor.save_editor", "xbox_save_editor.json_editor",
+    "xbox_save_editor.schedule_one",
 ]
 
 a = Analysis(

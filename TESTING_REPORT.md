@@ -1,21 +1,23 @@
-# XCSE 24.0.3 — Testing Report
+# XCSE 24.0.5 — Testing Report
 
-**Product:** XCSE - Xbox Cloud Save Editor 24.0.3  
+**Product:** XCSE - Xbox Cloud Save Editor 24.0.5  
 **Publisher:** Dagger Development Team · **Copyright:** © 2026 Dagger Development Team  
-**Report date:** 2026-12-27  
+**Report date:** 2026-12-28  
 **Test environment:** Linux container (Ubuntu 24.04), Python 3.12.3, no Tkinter, no display
 server, no Windows, no Wine, no Inno Setup, no Xbox account, no real decoded No Man's Sky
-save, and no Python shared library (`libpython3.12.so.1.0`) for PyInstaller.
+save, no real Schedule I save loaded in game, and no Python shared library
+(`libpython3.12.so.1.0`) for PyInstaller. Schedule I forms were checked against public
+Schedule I save files and synthetic fixtures only.
 
 ## 1. Summary of results
 
 | Check | Result |
 | --- | --- |
 | Bytecode compilation: `python3 -m compileall -q xbox_save_editor tools tests run_xcse.py` | **Passed** (all files compiled) |
-| Unit and integration tests: `python3 -m unittest discover -s tests -t . -v` | **121 tests run: 119 passed, 0 failed, 2 skipped** |
+| Unit and integration tests: `python3 -m unittest discover -s tests -t . -v` | **134 tests run: 132 passed, 0 failed, 2 skipped** |
 | Skipped tests | 2 GUI smoke tests in `tests/test_ui_smoke.py` — skipped because Tkinter is not installed in this environment |
 | Windows executable (`dist\XCSE\XCSE.exe`) | **Not built** — no Windows toolchain on this VM (PyInstaller cannot cross-compile for Windows) |
-| Windows installer (`Output\XCSE_v24.0.3_Setup.exe`) | **Not compiled** — needs Windows and Inno Setup 6 |
+| Windows installer (`Output\XCSE_v24.0.5_Setup.exe`) | **Not compiled** — needs Windows and Inno Setup 6 |
 | Linux-only PyInstaller spec check | **Not completed** — PyInstaller 6.22.3 stopped at pre-analysis: the VM Python has no shared library (`libpython3.12.so.1.0`). This is an environment limit, not a spec error. The spec, icon, version resource, hidden imports and mapping data were checked statically by tests. |
 | Visual check of the GUI (including the graphical Save Editor and NMSE editor view) | **Not done** — Tkinter and a display are unavailable here |
 | Built-in save codec on a real No Man's Sky save | **Not done** — no real save was available; tested with synthetic saves and round-trips for every supported format |
@@ -27,14 +29,15 @@ real Xbox account or real cloud data was touched.
 
 | Test file | Tests | Coverage |
 | --- | --- | --- |
-| `tests/test_core_saves.py` | 13 | Save discovery with a temporary package tree, search filter, timestamped backups, manifest contents, backup never overwritten, destination guard, verification (valid, missing, tampered, incomplete manifest, unsafe path), status listing, restore with safety backup, restore into a WGS folder, rollback on failure, interrupted-restore recovery, export ZIP; manifest version `24.0.3`. |
+| `tests/test_core_saves.py` | 13 | Save discovery with a temporary package tree, search filter, timestamped backups, manifest contents, backup never overwritten, destination guard, verification (valid, missing, tampered, incomplete manifest, unsafe path), status listing, restore with safety backup, restore into a WGS folder, rollback on failure, interrupted-restore recovery, export ZIP; manifest version `24.0.5`. |
 | `tests/test_json_editor.py` | 10 | Strict JSON validation (duplicate keys, `NaN`, malformed text, line/column), compact/pretty formatting, atomic save with `.bak` backup and read-back, backup never overwritten, find/replace (case, regex), changed-line detection, unified diff, file comparison, tree rows, path-safe saving. |
 | `tests/test_save_codec.py` | 11 | Pure-Python LZ4 literal block and round-trips (empty, small, repetitive, binary data), malformed block rejection; container round-trips for `hgsv2`, `nms_lz4`, `raw_lz4`, Latin-1/UTF-8 `plain` and `json`; HGSAVEV2 header and one-byte trailing NUL frame; NMS LZ4 headers and a 600 KB two-chunk payload; Latin-1 high bytes and NUL; unencodable Unicode rejection; bad input rejection; `.json` detection; `guess_meta` for `data`, `.hg`, `.json`. |
 | `tests/test_save_editor.py` | 23 | Exact float text (`RawFloat`) and key order; strict JSON duplicate-key/constant/trailing-data rejection; JSON Pointer escaping and edits; bundled mapping data (> 1000 keys, notices present); active Base/Expedition context; event sections; overview fields; player fields and currency labels; unsigned currency conversion and bounds (4,000,000,000 stored as `-294967296`); all-or-nothing form validation; JSON-safe float editing; record lists, inventories, slot labels and slot fields; summary text; All values tree rows with readable labels; node type-preserving edit; rename/add/delete and refusals; save/read-back round-trips for `hgsv2`, `nms_lz4`, `raw_lz4`, `plain` and `json` with timestamped backup, unchanged no-op, invalid JSON refusal, encoding-error refusal and new-file Save As. |
 | `tests/test_settlements.py` | 20 | Player identity discovery from `UsedDiscoveryOwnersV2`; owner status evaluation; scan report and diagnostics (unmatched owner, mixed identifiers, blank owner, missing owner, duplicate settlement `UniqueId`, repeated seed, conflicting ownership, ring-buffer index, orphan history/local data, duplicate IDs across files, invalid JSON); before/after preview; refuses invented fields or missing `Owner`; refuses file changed since inspection; confirmation and overwrite consent required; apply creates verified `SettlementStatesV2` backup, atomic write, whole-document validation, never overwrites an earlier backup; second apply is a no-op; `TS` only changed when requested; rollback when post-validation fails; compare backup/current; restore from backup; invalid identities refused; compact style preserved. |
 | `tests/test_nmse.py` | 11 | NMSE editor backend (used by the Save Editor NMSE view): executable validation and detection helpers, layout, export, JSON validation, compare, validated import with backup and rollback. |
-| `tests/test_cloud_sync.py` | 14 | Backend status reports experimental download/upload with conflict protection and all active modules present; title metadata and target validation; clear error messages; log redaction; game store validation and persistence; upload workflow with fake storage: plan and preview, tamper refusal, successful upload with lock, independent before-upload backup, read-back verification, after-upload backup, journal and lock release; conflict detected before any write; cloud lock conflict; lock-release failure journaled; restore-originals mode; "no changes" refusal; tampered plan refused. |
-| `tests/test_release_metadata.py` | 11 | Version 24.0.3, product name, publisher and copyright across `__init__.py`, `pyproject.toml`, `version_info.txt`, `installer/XCSE.iss` (including UTF-8 BOM and required files), `XCSE.spec` (including `save_codec`, `save_editor`, `json_editor` and mapping data files), `build_exe.bat`, `build_windows_installer.bat`, `run_windows.bat`, `requirements-build.txt`, README, changelog, Windows build guide and this report; GUI version branding strings; icon structure (16/32/48/64/256 PNG images inside ICO) and 256 px logo. |
+| `tests/test_cloud_sync.py` | 15 | Backend status reports experimental download/upload with conflict protection and all active modules present; title metadata and target validation; clear error messages; log redaction; game store validation and persistence (including the built-in Schedule I preset); Schedule I preset activation, `7cf0dd7a` SCID suffix check, Title Hub SCID lookup and missing-SCID refusal; upload workflow with fake storage: plan and preview, tamper refusal, successful upload with lock, independent before-upload backup, read-back verification, after-upload backup, journal and lock release; conflict detected before any write; cloud lock conflict; lock-release failure journaled; restore-originals mode; "no changes" refusal; tampered plan refused. |
+| `tests/test_schedule_one.py` | 13 | Schedule I local slot discovery (old and current layouts, slot limit, newest-first ordering, description), manual slot folder choice and file list order; automatic document detection and file kind; Money, Rank and XP, Time, Game and organisation, Metadata, player and other-type sections; non-mutating form apply, float and bool edits, key order preservation, invalid input refusal; player cash in JSON-string and object `CashData` entries; summary lines; save round-trip with timestamped backup, unchanged no-op and refusal of invalid edits. |
+| `tests/test_release_metadata.py` | 11 | Version 24.0.5, product name, publisher and copyright across `__init__.py`, `pyproject.toml`, `version_info.txt`, `installer/XCSE.iss` (including UTF-8 BOM and required files), `XCSE.spec` (including `save_codec`, `save_editor`, `json_editor` and mapping data files), `build_exe.bat`, `build_windows_installer.bat`, `run_windows.bat`, `requirements-build.txt`, README, changelog, Windows build guide and this report; GUI version branding strings; icon structure (16/32/48/64/256 PNG images inside ICO) and 256 px logo. |
 | `tests/test_ui_smoke.py` | 2 (skipped) | Window construction, page set, version title, editor load and validation label. Runs only when Tkinter and a display exist. |
 | `tests/test_ui_static.py` | 6 | Static Tk checks without a display: `pack`/`grid`/`place` keyword options, reviewed option list for every `tk`/`ttk` class used (rejects Tk-only options on ttk widgets), built-in Save Editor wiring and NMSE editor wiring in the Editor tab; frozen launcher uses absolute imports and is the spec entry script, launcher imports the package `run` function, `__main__.py` supports a direct script run. |
 
@@ -60,6 +63,14 @@ real Xbox account or real cloud data was touched.
   `nms_cloud/nmse.py` is covered by the 11 tests in `tests/test_nmse.py`, and the new GUI
   wiring is checked by `tests/test_ui_static.py`. Export, launch, compare and import from
   the GUI were not run.
+- **Schedule I support:** field names and the slot layout were checked against public
+  Schedule I save files (Money, Rank, Time, Game, Metadata, Player and Inventory with
+  `CashData` items stored as JSON strings inside `Items`). Temporary `SaveGame_N` folders and
+  synthetic JSON files cover discovery, selection, form edits, embedded cash edits, summary
+  lines and save with backup. **Not verified:** opening a real Schedule I save in the GUI,
+  loading an edited save in Schedule I, and Xbox cloud download/upload for Schedule I. The
+  public SCID is not known, so download reads it from Title Hub and checks the `7cf0dd7a`
+  suffix; that lookup was tested only with fake Title Hub entries.
 
 ## 4. Defects found and fixed while testing
 
@@ -128,7 +139,7 @@ never claims to fix other causes. Settlement repairs were not tested in the game
    `installer\XCSE.iss`, `build_exe.bat`, `build_windows_installer.bat`), not compiled
    binaries. Build on Windows 10/11 with `build_windows_installer.bat`; see
    `WINDOWS_BUILD_README.md`. Do not treat this source snapshot as having a compiled
-   `XCSE.exe` or `XCSE_v24.0.3_Setup.exe`.
+   `XCSE.exe` or `XCSE_v24.0.5_Setup.exe`.
 2. **The Tkinter GUI was not launched or viewed here.** Tkinter and a display are absent in
    this environment; the GUI was checked by compilation, import of non-GUI modules, static
    options and static strings. The graphical Save Editor panel, its section list, form
@@ -140,6 +151,8 @@ never claims to fix other causes. Settlement repairs were not tested in the game
    graphical editor were tested only with synthetic saves. Real saves may contain format
    details or field names that need adjustment. Test on a copied save with a known backup
    before writing to a real save, and check the result in game before uploading to Xbox cloud.
+   **Schedule I** forms were also not tested with a save loaded in the game; test on a copy
+   of a real `SaveGame_N` folder and check the result in Schedule I before using the save.
 4. **No live Xbox service test.** Sign-in through the Xbox app, real download, real upload,
    real cloud lock contention and real title-history lookup were not exercised. Download and
    upload are marked **experimental** in the app. Upload was tested only against a simulated
@@ -149,7 +162,7 @@ never claims to fix other causes. Settlement repairs were not tested in the game
    `nms_cloud/nmse.py` to detect and launch an installed NMSE copy, export a download,
    compare files and import edits with a backup. The real NMSE program was not available
    here, the GUI was not run, and no Windows launch test was done. NMSE is optional for
-   XCSE 24.0.3; the built-in editor does not need it.
+   XCSE 24.0.5; the built-in editor does not need it.
 6. **Local Windows save discovery not tested on Windows.** Discovery was tested against a
    temporary folder structure, not a real `%LOCALAPPDATA%\Packages\...\SystemAppData\wgs`
    installation.
@@ -157,6 +170,10 @@ never claims to fix other causes. Settlement repairs were not tested in the game
    this VM's Python has no `libpython3.12.so.1.0`, so even the collection step could not run.
    Hidden imports, package data and the bundled mapping files were verified by reading the
    spec and by existence tests.
+8. **Schedule I Xbox cloud preset not tested against live Xbox.** The preset carries the
+   public Title ID `2096160122` and PFN `TylersVideoGameStudio.ScheduleI_fqd73tm7teh7p`, but
+   the SCID is read from Xbox Title Hub at download time. Real Title Hub output, cloud
+   container layout and upload for Schedule I were not tested.
 
 ## 7. How to reproduce and finish verification on Windows
 
@@ -170,11 +187,11 @@ build_windows_installer.bat  :: rebuilds the EXE and installer
 Then check:
 
 0. `run_windows.bat` opens the main window (header, accent bar, all six pages) without errors.
-1. `dist\XCSE\XCSE.exe` starts on a PC without Python and shows `XCSE - Xbox Cloud Save Editor 24.0.3`
-   with the `VERSION 24.0.3` badge.
+1. `dist\XCSE\XCSE.exe` starts on a PC without Python and shows `XCSE - Xbox Cloud Save Editor 24.0.5`
+   with the `VERSION 24.0.5` badge.
 2. File properties of `XCSE.exe`: ProductName `XCSE - Xbox Cloud Save Editor`, FileVersion
-   `24.0.3.0`, CompanyName `Dagger Development Team`, LegalCopyright `© 2026 Dagger Development Team`.
-3. `Output\XCSE_v24.0.3_Setup.exe` installs, creates the Start menu entries and optional
+   `24.0.5.0`, CompanyName `Dagger Development Team`, LegalCopyright `© 2026 Dagger Development Team`.
+3. `Output\XCSE_v24.0.5_Setup.exe` installs, creates the Start menu entries and optional
    desktop shortcut, launches the app, and uninstalls cleanly.
 4. `tests/test_ui_smoke.py` runs (not skipped) when Tkinter and a display exist.
 5. With a **disposable save or test account**: Save Library backup/verify/restore; Save Editor
@@ -188,7 +205,13 @@ Then check:
    detect or locate `NMSE.exe`, choose the download, export, open the `nmse` folder in NMSE,
    save a small edit, compare, import, confirm the `nmse-backups` backup, and check that the
    built-in Save Editor still opens the edited file.
+8. With a **copied Schedule I save folder**: open **Save Tools → OPEN SCHEDULE I SAVE…**,
+   choose a slot and `Money.json`, edit `OnlineBalance`, apply and save, reload and confirm
+   the backup and new value. Check the Rank, Time, Game, Metadata and player cash forms.
+   Then load the save in Schedule I on a disposable save and confirm the values in game.
+   For Xbox cloud, confirm that the Schedule I preset download obtains a SCID ending in
+   `7cf0dd7a` before any upload test.
 
 ---
 
-© 2026 Dagger Development Team · XCSE - Xbox Cloud Save Editor · Version 24.0.3
+© 2026 Dagger Development Team · XCSE - Xbox Cloud Save Editor · Version 24.0.5

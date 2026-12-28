@@ -15,7 +15,7 @@ def local_pfn(game):
     if game["pfn"]:
         return game["pfn"]
     if game["title_id"] != games.NMS["title_id"]:
-        return ""
+        return ""  # built-in presets (Schedule I) carry their own PFN
     package = next((e["package"] for e in scan_local_saves() if "nomanssky" in e["package"].lower()), "")
     if not package:
         return ""
@@ -40,6 +40,10 @@ def download(game, out_root, confirm, log):
         gamertag = broker.state.get("gamertag", "")
     finally:
         broker.close()
+    if not game_info.get("scid"):
+        # Schedule I has no public SCID: bind the rest of this work to the SCID Title Hub gave.
+        game_info = {**game_info, "scid": game["target"]["scid"]}
+        games.activate(game_info)
     log(discovery.summary(report, gamertag))
     if not report["inHistory"]:
         raise RuntimeError("%s (Title ID %s) is not in this account's Xbox game history. Nothing was downloaded. "

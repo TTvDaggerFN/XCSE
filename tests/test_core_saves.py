@@ -66,7 +66,7 @@ class SaveLibraryTests(unittest.TestCase):
         self.assertEqual(core.verify_backup(folder), 2)
         manifest = json.loads((folder / core.BACKUP_MANIFEST).read_text(encoding="utf-8"))
         self.assertEqual(manifest["schema"], 2)
-        self.assertEqual(manifest["app_version"], "24.0.3")
+        self.assertEqual(manifest["app_version"], "24.0.5")
         self.assertEqual(manifest["source"], str(self.wgs.resolve()))
         self.assertEqual({f["path"] for f in manifest["files"]}, {"container.dat", "sub/profile.bin"})
         for item in manifest["files"]:

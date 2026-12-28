@@ -39,8 +39,15 @@ GTA6_SCID = '29070100-b936-489a-bce8-b9af3980429c'
 
 
 def require_gta6(target):
-    """Refuse any target that isn't NMS's own title and service configuration."""
-    if str(target.get('title_id', '')) != GTA6_TITLE_ID or not str(target.get('scid', '')).lower().endswith(GTA6_SCID_SUFFIX):
+    """Refuse any target that isn't the active game's title and service configuration."""
+    if str(target.get('title_id', '')) != GTA6_TITLE_ID:
+        raise ToolError('xbox_game_missing')
+    scid = str(target.get('scid', '')).lower()
+    try:
+        valid = bool(uuid.UUID(scid))
+    except (ValueError, AttributeError, TypeError):
+        valid = False
+    if not valid or (GTA6_SCID_SUFFIX and not scid.endswith(GTA6_SCID_SUFFIX)):
         raise ToolError('xbox_game_missing')
     return target
 

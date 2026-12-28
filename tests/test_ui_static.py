@@ -113,6 +113,14 @@ class StaticGuiOptionTests(unittest.TestCase):
                             '\"NMSE\", lambda: self._set_editor_mode(\"nmse\")',
                             'self._set_editor_mode(\"nmse\")'):
             self.assertIn(needed_nmse, text)
+        # Schedule I saves are discovered and edited in the built-in Save Editor.
+        for needed_schedule in ("def open_schedule_one_save", "def _browse_schedule_one_slot",
+                                "OPEN SCHEDULE I SAVE", "self._graph_game",
+                                "schedule_one.detect_document", "schedule_one.apply_fields",
+                                "schedule_one.section_fields", "schedule_one.file_choices",
+                                "schedule_one.find_local_saves"):
+            self.assertIn(needed_schedule, text)
+        self.assertIn("Schedule I", text)
         self.assertIn("Save Tools", text)
         self.assertIn("All values", text)
         # The editor panel must contain both views and the raw panel must be inside editor_body.

@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 from xbox_save_editor import app_logging, cloud_sync
-from xbox_save_editor.nms_cloud import backup as cloud_backup, errors, games, transport, uploads, workspaces
+from xbox_save_editor.nms_cloud import backup as cloud_backup, common, discovery, errors, games, transport, uploads, workspaces
 from xbox_save_editor.nms_cloud.common import ToolError
 
 try:
@@ -90,7 +90,9 @@ class CloudStatusTests(unittest.TestCase):
         try:
             with mock.patch.object(games, "FILE", tmp / "games.json"):
                 loaded = games.load()
+                self.assertEqual([g["title_id"] for g in loaded], ["964706972", "2096160122"])
                 self.assertEqual(loaded[0]["title_id"], "964706972")
+                self.assertEqual(loaded[1]["name"], "Schedule I")
                 self.assertEqual(games.clean({"name": " No Man's Sky ", "title_id": " 964706972 ",
                                               "scid": cloud_sync.NMS_SCID.upper(), "pfn": ""})["scid"], cloud_sync.NMS_SCID)
                 for bad in (
@@ -105,14 +107,58 @@ class CloudStatusTests(unittest.TestCase):
                 added = games.add({"name": "Test Game", "title_id": "123456789",
                                    "scid": "29070100-b936-489a-bce8-000000000001", "pfn": "Pub.Game_abc123"})
                 self.assertEqual(added["title_id"], "123456789")
-                self.assertEqual([g["title_id"] for g in games.load()], ["964706972", "123456789"])
+                self.assertEqual([g["title_id"] for g in games.load()],
+                                 ["964706972", "2096160122", "123456789"])
                 self.assertEqual(games.by_title("123456789")["name"], "Test Game")
                 with self.assertRaises(ValueError):
                     games.by_title("999")
                 games.add(added)  # same title replaces, does not duplicate
-                self.assertEqual(len(games.load()), 2)
+                self.assertEqual(len(games.load()), 3)
+                with self.assertRaises(ValueError):
+                    games.clean({"name": "Schedule I", "title_id": "2096160122", "scid": "",
+                                 "pfn": games.SCHEDULE_I["pfn"]})
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_schedule_one_builtin_preset_and_titlehub_target(self):
+        preset = games.SCHEDULE_I
+        self.assertEqual(preset["name"], "Schedule I")
+        self.assertEqual(preset["title_id"], "2096160122")
+        self.assertEqual(preset["scid"], "")
+        self.assertEqual(preset["pfn"], "TylersVideoGameStudio.ScheduleI_fqd73tm7teh7p")
+        scid = "11111111-2222-3333-4444-00007cf0dd7a"
+        try:
+            activated = games.activate(preset)
+            self.assertEqual(activated["scid"], "")
+            self.assertEqual(common.GTA6_TITLE_ID, "2096160122")
+            self.assertEqual(common.GTA6_SCID, "")
+            self.assertEqual(common.GTA6_SCID_SUFFIX, "7cf0dd7a")
+            self.assertEqual(common.GTA6_PFN, preset["pfn"])
+            target = {"name": "Schedule I", "title_id": "2096160122", "scid": scid,
+                      "pfn": preset["pfn"]}
+            common.require_gta6(target)
+            with self.assertRaises(ToolError):
+                common.require_gta6({**target, "scid": cloud_sync.NMS_SCID})
+            with self.assertRaises(ToolError):
+                common.require_gta6({**target, "title_id": "964706972"})
+            entry = {"name": "Schedule I", "titleId": "2096160122", "serviceConfigId": scid,
+                     "pfn": preset["pfn"]}
+            found, filled = discovery.gta6_target(entry, "2533274891234567")
+            self.assertEqual(found["title_id"], "2096160122")
+            self.assertEqual(found["scid"], scid)
+            self.assertEqual(found["pfn"], preset["pfn"])
+            self.assertEqual(found["xuid"], "2533274891234567")
+            self.assertEqual(filled, [])
+            # Without a Title Hub SCID, Schedule I stops with a clear error instead of guessing.
+            with self.assertRaises(ToolError):
+                discovery.gta6_target({**entry, "serviceConfigId": ""}, "2533274891234567")
+            with self.assertRaises(ToolError):
+                discovery.gta6_target({**entry, "serviceConfigId": cloud_sync.NMS_SCID},
+                                      "2533274891234567")
+        finally:
+            games.activate(games.NMS)
+        self.assertEqual(common.GTA6_TITLE_ID, "964706972")
+        self.assertEqual(common.GTA6_SCID_SUFFIX, cloud_sync.NMS_SCID)
 
 
 class UploadWorkflowTests(unittest.TestCase):

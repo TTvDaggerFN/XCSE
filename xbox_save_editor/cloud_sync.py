@@ -63,6 +63,7 @@ def inspect_cloud_backend(project_root: Path | str | None = None) -> dict:
         "Conflict protection is active: an upload stops when the cloud save changed after the download, and a lock held by another device is reported.",
         "Before every upload XCSE makes and verifies an independent backup of the cloud saves it is about to replace.",
         "SCID and Title ID are configured; the package family name is read from Title Hub or the installed game at run time.",
+        "Built-in game presets: No Man's Sky and Schedule I. Schedule I's SCID is read from Xbox Title Hub at download time.",
     ]
     if not is_windows:
         notes.insert(0, "Xbox cloud features need Windows 10/11 and the Xbox app. They are not available on this operating system.")
@@ -197,10 +198,10 @@ def describe_error(exc: BaseException) -> dict:
 
 def sync_checklist():
     return [
-        "Close No Man's Sky on the Xbox and PC before changing local save data.",
+        "Close the game on the Xbox and PC before changing local save data.",
         "Create and verify a fresh backup of the current local WGS store.",
-        "Only restore data produced by a No Man's Sky-aware Xbox save converter/editor.",
-        "Open the Xbox app while online and launch No Man's Sky.",
+        "Only restore data produced by a game-aware Xbox save converter/editor.",
+        "Open the Xbox app while online and launch the game.",
         "If Xbox presents a sync-conflict prompt, compare timestamps and choose the intended copy.",
         "Wait for the game to finish loading, then quit normally so its save can sync.",
         "Re-open the game and verify the expected progress before deleting any backup.",
