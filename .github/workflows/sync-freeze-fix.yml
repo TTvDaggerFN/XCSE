@@ -1,0 +1,47 @@
+name: Sync Save Editor freeze fix
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Download update archive
+        run: |
+          curl -fsSL --retry 5 --retry-delay 2 "https://urimc-15-204-220-59.free.pinggy.net/update.zip" -o /tmp/xcse_update.zip
+          echo "561054d78c2b8ee127785c15520b7b88b61a31ceac81acb421a7d59d1a203ab5  /tmp/xcse_update.zip" | sha256sum -c -
+      - name: Apply update
+        run: |
+          python3 - <<'PY'
+          import zipfile
+          allowed = {"xbox_save_editor/gui.py", "xbox_save_editor/json_editor.py", "tests/test_json_editor.py"}
+          with zipfile.ZipFile("/tmp/xcse_update.zip") as archive:
+              names = set(archive.namelist())
+              if names != allowed:
+                  raise SystemExit(f"Unexpected archive entries: {sorted(names)}")
+              archive.extractall(".")
+          PY
+      - name: Check update
+        run: |
+          python3 -m compileall -q xbox_save_editor tools tests run_xcse.py
+          python3 -m unittest discover -s tests -t .
+      - name: Commit and push
+        run: |
+          git config user.name "TTvDaggerFN"
+          git config user.email "TTvDaggerFN@users.noreply.github.com"
+          git add xbox_save_editor/gui.py xbox_save_editor/json_editor.py tests/test_json_editor.py
+          if git diff --cached --quiet; then
+            echo "No changes to commit"
+            exit 0
+          fi
+          git commit -m "Fix Save Editor freeze on large saves"
+          git push origin HEAD:main
