@@ -107,7 +107,7 @@ class VersionMetadataTests(unittest.TestCase):
             "\"uploads\"", "\"storage\"", "\"transport\"", "\"errors\"", "\"native_bridge\"",
             "\"discovery\"", "\"backup\"", "\"workspaces\"", "\"common\"", "\"repair\"",
             "\"save_codec\"", "xbox_save_editor.save_editor", "xbox_save_editor.json_editor",
-            "xbox_save_editor.schedule_one", "xbox_save_editor.corvette_optimizer",
+            "xbox_save_editor.corvette_optimizer",
             "nms_mapping.json", "NOTICE.txt", "LICENSE-LGPL-3.0.txt",
             "launch_xbox_app_broker.ps1", "native_storage_broker.ps1",
             "upx=False",
@@ -115,6 +115,7 @@ class VersionMetadataTests(unittest.TestCase):
         ):
             self.assertIn(needed, text)
         self.assertNotIn("XboxSaveEditor", text)
+        self.assertNotIn("xbox_save_editor.schedule_one", text)
         self.assertNotIn("upx=True", text)
 
     def test_build_scripts(self):

@@ -100,7 +100,7 @@ def played(raw):
 
 def gta6_target(raw, xuid):
     """The active game's target from its Title Hub entry (or {}), with what the entry left out filled from known ids.
-    Returns (target, [what was filled]). A game with no known SCID (Schedule I) needs the SCID from Title Hub."""
+    Returns (target, [what was filled]). A missing SCID is read from Title Hub."""
     raw = raw if isinstance(raw, dict) else {}
     gaps = missing_ids(raw) if raw else ['scid', 'pfn']
     scid = GTA6_SCID if 'scid' in gaps else first(raw, 'scid', 'serviceConfigId', 'service_config_id')

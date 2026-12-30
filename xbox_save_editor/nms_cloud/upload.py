@@ -14,9 +14,6 @@ def upload(folder, mode, out_root, confirm, log):
     folder, data = Path(folder), Path(out_root) / "xbox-cloud"
     _, original = workspaces.load(folder)
     game = games.by_title(original["target"]["title_id"])
-    if not game.get("scid") and original["target"].get("scid"):
-        # Schedule I: use the SCID this download came from, not a fresh lookup.
-        game = {**game, "scid": original["target"]["scid"]}
     games.activate(game)
     saves = workspaces.describe(folder)
     names = [s["name"] for s in saves if mode == "restore" or s["changed"]]

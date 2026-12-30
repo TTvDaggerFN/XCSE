@@ -3,6 +3,13 @@
 All notable changes to **XCSE - Xbox Cloud Save Editor** by **Dagger Development Team**.
 This project follows a simple version scheme. Copyright © 2026 Dagger Development Team.
 
+## [Unreleased]
+
+### Removed
+
+- Removed built-in Schedule I save support and the Schedule I Xbox cloud preset.
+  Ordinary JSON files still open in the built-in Save Editor.
+
 ## [24.0.6] - 2026-12-30
 
 ### Added

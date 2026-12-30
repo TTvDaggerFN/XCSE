@@ -3,10 +3,9 @@
 **Version 24.0.6** · Publisher: **Dagger Development Team** · Copyright **© 2026 Dagger Development Team**
 
 Back up, inspect, edit and transfer Xbox saves from a Windows PC, with a focus on
-*No Man's Sky* and built-in support for **Schedule I**. XCSE 24.0.6 includes a full
-graphical No Man's Sky save editor in the **Save Editor** tab with its own save decoder and
-encoder, built-in Schedule I JSON save forms, Tazmd Corvette Optimizer ship file
-export/import, and an optional **NMSE** editor view for an installed NMSE copy. No NMSE or
+*No Man's Sky*. XCSE 24.0.6 includes a full graphical No Man's Sky save editor in the
+**Save Editor** tab with its own save decoder and encoder, Tazmd Corvette Optimizer ship
+file export/import, and an optional **NMSE** editor view for an installed NMSE copy. No NMSE or
 other third-party editor is needed for the built-in editor. XCSE keeps a SHA-256 verified
 backup before it changes or restores a save.
 
@@ -46,7 +45,6 @@ backup before it changes or restores a save.
 | Run the built app | Windows 10/11 x64. No separate Python install is needed; Python and Tkinter are bundled by PyInstaller. |
 | Xbox cloud features | Windows 10/11 x64, the **Xbox app** installed and signed in to the account that owns the save, and an internet connection. |
 | No Man's Sky save editing | **Built in** to the Save Editor tab. Optional **NMSE** editor view can detect, launch and exchange saves with an installed NMSE copy. No NMSE, MBINCompiler install or other third-party editor is needed for the built-in editor. |
-| Schedule I save editing | **Built in** to the Save Editor tab for local PC saves (`SaveGame_1` to `SaveGame_5`) and any Schedule I JSON file. No third-party editor is needed. |
 | Corvette ship files | **Built in** to the Save Editor **Starships** section for `.nmscorv`, `.nmsship`, `.so` and Objects JSON files. The Tazmd Corvette Optimizer app is not bundled. |
 
 ## Install and start
@@ -237,48 +235,6 @@ changed-line highlighting, search matches and the current match.
 > the LZ4 format, not against a real No Man's Sky save loaded in the game. Keep a backup and
 > test on a disposable save before uploading to Xbox cloud.
 
-### Schedule I save support
-
-Schedule I saves are plain UTF-8 JSON files. On Windows the game keeps up to five slots per
-account in `%USERPROFILE%\AppData\LocalLow\TVGS\Schedule I\Saves\<account>\SaveGame_1` to
-`SaveGame_5` (older saves can place the `SaveGame_N` folder directly under `Saves`).
-
-- Click **OPEN SCHEDULE I SAVE…** in the **Save Tools** tab (or **OPEN SAVE** in the Save
-  Editor and choose any Schedule I JSON file). XCSE finds local slots, shows the organisation
-  name, game version, modified time and JSON file count for each slot, and lets you choose a
-  `SaveGame_N` folder manually with **BROWSE FOR FOLDER…**.
-- Choose a file to edit: `Money.json`, `Rank.json`, `Time.json`, `Game.json`,
-  `Players/Player_0/Inventory.json`, `Players/Player_0/Player.json`, `Metadata.json` or any
-  other JSON file in the slot.
-- **Graphical forms** cover:
-  - **Money**: `OnlineBalance` (bank balance), `Networth`, `LifetimeEarnings`,
-    `WeeklyDepositSum`;
-  - **Rank and XP**: `Rank`, `Tier`, `XP`, `TotalXP` and optional `CurrentRank`;
-  - **Time and play time**: `TimeOfDay` (HHMM), `ElapsedDays`, `Playtime` (seconds);
-  - **Game and organisation**: `OrganisationName`, `Seed`, `Settings.ConsoleEnabled`;
-  - **Save metadata**: `CreationDate`, `LastPlayedDate`, `CreationVersion`,
-    `LastSaveVersion`, `PlayTutorial`;
-  - **Player cash**: `CashBalance` of the first `CashData` item in
-    `Players/Player_0/Inventory.json`. The item can be an object or JSON text inside a string;
-    XCSE edits it in place and keeps item order and other fields;
-  - **All values** and **RAW JSON** are available for every Schedule I file, including
-    arrays and other data types.
-- A Schedule I file is detected automatically when opened with **OPEN SAVE**. Unknown fields
-  stay in the file. **SAVE** uses the same strict JSON validation, timestamped backup, atomic
-  write, read-back check and rollback as other JSON saves.
-
-**Xbox cloud preset:** Schedule I is built into the game list of **Xbox Cloud Sync** with
-Title ID `2096160122` (`0x7cf0dd7a`) and package family name
-`TylersVideoGameStudio.ScheduleI_fqd73tm7teh7p` (Steam app ID `3164500`). The public SCID is
-not known, so XCSE reads it from Xbox Title Hub at download time and checks that it ends in
-`7cf0dd7a`. If Title Hub does not return a SCID, download stops with a clear message. Cloud
-save containers are not the same layout as local `SaveGame_N` folders; cloud download and
-upload for Schedule I are **unverified** and use the same experimental guarded path.
-
-> **Not yet validated in game:** Schedule I forms were checked against public Schedule I
-> save files and automated tests only. They were not tested with a save loaded in Schedule I
-> on Xbox or PC. Keep a backup and test on a disposable save before writing to a real save.
-
 ### NMSE editor view (optional)
 
 Click **NMSE** in the Save Editor toolbar (or **NMSE EDITOR** on the Dashboard or **OPEN NMSE
@@ -318,10 +274,9 @@ authentication, the cloud lock or conflict protection.
 ### Workflow
 
 1. **Pick a game.** *No Man's Sky* is built in (Title ID `964706972`, SCID
-   `29070100-b936-489a-bce8-b9af3980429c`). **Schedule I** is also built in (Title ID
-   `2096160122`, PFN `TylersVideoGameStudio.ScheduleI_fqd73tm7teh7p`); its SCID is read from
-   Xbox Title Hub at download. **ADD GAME…** lists games from your Xbox title history; IDs
-   are validated (decimal Title ID, UUID SCID, package family name `Name_PublisherId`).
+   `29070100-b936-489a-bce8-b9af3980429c`). **ADD GAME…** lists games from your Xbox title
+   history; IDs are validated (decimal Title ID, UUID SCID, package family name
+   `Name_PublisherId`).
    The package family name (PFN) for No Man's Sky is read from Title Hub or the installed
    package at run time.
 2. **1. DOWNLOAD** shows the signed-in gamertag and asks for confirmation. It downloads all
@@ -364,9 +319,6 @@ needed for the built-in mode.
 
 - **OPEN SAVE IN EDITOR** and **OPEN DOWNLOAD IN EDITOR** open a save file, or one editable
   save from a cloud download, in the Save Editor tab.
-- **OPEN SCHEDULE I SAVE…** finds local Schedule I PC saves (`SaveGame_1` to `SaveGame_5`)
-  or lets you browse for a `SaveGame_N` folder, then opens a chosen JSON file in the Save
-  Editor tab.
 - **OPEN NMSE EDITOR** opens the optional NMSE editor view in the Save Editor tab.
 - **INSPECT SAVE FILE** decodes a save file read-only and shows its container format,
   encoding, file size, SHA-256, active player state, currencies, record and inventory
@@ -538,7 +490,6 @@ Full results and limitations: [TESTING_REPORT.md](TESTING_REPORT.md).
 | --- | --- |
 | Save Library: discovery, backups, SHA-256 verify, restore, rollback, recovery | Automated tests passed on Linux with disposable folders; real `%LOCALAPPDATA%\Packages` scanning not exercised on Windows. |
 | Built-in save decoder/encoder: LZ4 blocks, HGSAVEV2, NMS LZ4 stream, raw LZ4, plain/JSON | Automated tests passed with synthetic saves and round-trips for every format, including a 600 KB multi-chunk payload and Latin-1 text. LZ4 was cross-checked against the `lz4` Python package during development; the released code uses only its own pure-Python LZ4 implementation. **No real game save was available to decode here.** |
-| Schedule I local discovery and JSON forms | Automated tests passed with temporary `SaveGame_N` folders and synthetic Schedule I JSON files (Money, Rank, Time, Game, Metadata, player inventory cash in string and object form, other data types, save with backup). Layout and field names were checked against public Schedule I save files. **Not tested with a real save in game and not tested with Xbox cloud Schedule I containers.** |
 | Tazmd Corvette Optimizer ship files | Automated tests passed with synthetic saves and Optimizer files built from the public 2.1.1 format. The Windows Optimizer app, a real Corvette ship file and the GUI ship buttons were **not** tested here. |
 | Save Editor: graphical sections, currency handling, All values tree, raw JSON, strict validation, duplicate keys, formatting, find/replace, diff, save with backup and rollback | Automated tests passed for the editor model, node operations, section discovery, currency conversion and save/read-back for all five formats. The Tkinter window itself was **not** opened in this environment (Tkinter and a display were not available); it was checked by compilation, imports and static option tests. |
 | Cloud download / upload | Tested only against a simulated in-memory server (conflict, lock, before/after backup, read-back, restore). **Not tested against live Xbox services.** |
@@ -552,7 +503,6 @@ Full results and limitations: [TESTING_REPORT.md](TESTING_REPORT.md).
 ```
 xbox_save_editor/            application (GUI, core, Save Editor model, JSON editor, cloud status, logging)
   save_editor.py             graphical save model: sections, fields, tree operations, backup save
-  schedule_one.py            Schedule I save support: local slot discovery, detection, forms, summary
   corvette_optimizer.py      Tazmd Corvette Optimizer ship file export/import (.nmscorv, .nmsship, .so)
   nms_cloud/                 Xbox cloud backend (adapted from Save Garage), codec, diagnostics, settlements
     save_codec.py            pure-Python LZ4, HGSAVEV2 / NMS LZ4 / raw LZ4 / plain / JSON decoder and encoder
@@ -612,11 +562,6 @@ and `.so` files and **IMPORT SHIP FILE…** reads those files plus Objects JSON.
 preserve the target base `UserData`, `BaseType`, position and other base fields, and stay
 in the editor as unsaved changes until **SAVE**. XCSE does not bundle or launch the
 Optimizer app.
-
-Version 24.0.5 added built-in **Schedule I** support to the Save Editor (local
-`SaveGame_1` to `SaveGame_5` discovery, Money, Rank, Time, Game, Metadata and player-cash
-forms, All values and RAW JSON) and a built-in Schedule I preset for Xbox Cloud Sync whose
-SCID is read from Xbox Title Hub at download.
 
 Version 24.0.3 added **NMSE** as an optional external editor inside the Save Editor tab.
 The built-in graphical editor, raw JSON view and save codec from 24.0.2 are unchanged, and

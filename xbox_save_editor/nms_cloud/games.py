@@ -11,12 +11,7 @@ from . import common, discovery, native_bridge
 SCRIPTS = Path(__file__).parent / "windows"
 FILE = APPDATA / "games.json"
 NMS = {"name": "No Man's Sky", "title_id": "964706972", "scid": "29070100-b936-489a-bce8-b9af3980429c", "pfn": ""}
-# Schedule I (Game Preview): public Title ID and package family name. Its SCID
-# is not public, so it is read from Xbox Title Hub at download time.
-SCHEDULE_I = {"name": "Schedule I", "title_id": "2096160122", "scid": "",
-              "pfn": "TylersVideoGameStudio.ScheduleI_fqd73tm7teh7p"}
-BUILTINS = (NMS, SCHEDULE_I)
-SCHEDULE_I_SCID_SUFFIX = format(int(SCHEDULE_I["title_id"]), "08x")
+BUILTINS = (NMS,)
 
 
 def clean(game, *, allow_missing_scid=False):
@@ -75,15 +70,8 @@ def by_title(title_id):
 
 def activate(game):
     """Points discovery, the target check and the broker at this game."""
-    allow_missing = (str(game.get("title_id") or "") == SCHEDULE_I["title_id"]
-                     and not str(game.get("scid") or "").strip())
-    game = clean(game, allow_missing_scid=allow_missing)
-    if game["scid"]:
-        suffix = game["scid"]                       # the whole known SCID must match
-    elif game["title_id"] == SCHEDULE_I["title_id"]:
-        suffix = SCHEDULE_I_SCID_SUFFIX             # SCID read from Title Hub must belong to this title
-    else:
-        suffix = ""
+    game = clean(game)
+    suffix = game["scid"]                           # the whole known SCID must match
     for module in (common, discovery):
         module.GTA6_TITLE_ID = game["title_id"]
         module.GTA6_SCID = game["scid"]

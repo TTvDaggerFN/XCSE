@@ -63,7 +63,7 @@ def inspect_cloud_backend(project_root: Path | str | None = None) -> dict:
         "Conflict protection is active: an upload stops when the cloud save changed after the download, and a lock held by another device is reported.",
         "Before every upload XCSE makes and verifies an independent backup of the cloud saves it is about to replace.",
         "SCID and Title ID are configured; the package family name is read from Title Hub or the installed game at run time.",
-        "Built-in game presets: No Man's Sky and Schedule I. Schedule I's SCID is read from Xbox Title Hub at download time.",
+        "Built-in game preset: No Man's Sky. Other games can be added with validated Title ID, SCID and package family name.",
     ]
     if not is_windows:
         notes.insert(0, "Xbox cloud features need Windows 10/11 and the Xbox app. They are not available on this operating system.")

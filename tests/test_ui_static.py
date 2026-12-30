@@ -113,14 +113,10 @@ class StaticGuiOptionTests(unittest.TestCase):
                             '\"NMSE\", lambda: self._set_editor_mode(\"nmse\")',
                             'self._set_editor_mode(\"nmse\")'):
             self.assertIn(needed_nmse, text)
-        # Schedule I saves are discovered and edited in the built-in Save Editor.
-        for needed_schedule in ("def open_schedule_one_save", "def _browse_schedule_one_slot",
-                                "OPEN SCHEDULE I SAVE", "self._graph_game",
-                                "schedule_one.detect_document", "schedule_one.apply_fields",
-                                "schedule_one.section_fields", "schedule_one.file_choices",
-                                "schedule_one.find_local_saves"):
-            self.assertIn(needed_schedule, text)
-        self.assertIn("Schedule I", text)
+        # Schedule I support is removed; ordinary JSON files still open in the editor.
+        self.assertIn("self._graph_game", text)
+        for removed_schedule in ("schedule_one", "Schedule I", "SCHEDULE I", "open_schedule_one_save"):
+            self.assertNotIn(removed_schedule, text)
         # Tazmd NMS Corvette Optimizer ship file export/import is wired to Starships.
         for needed_corvette in ("def _add_ship_file_controls", "def export_ship_file",
                                 "def import_ship_file", "EXPORT SHIP FILE", "IMPORT SHIP FILE",

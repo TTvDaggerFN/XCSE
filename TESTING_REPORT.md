@@ -5,16 +5,14 @@
 **Report date:** 2026-12-30  
 **Test environment:** Linux container (Ubuntu 24.04), Python 3.12.3, no Tkinter, no display
 server, no Windows, no Wine, no Inno Setup, no Xbox account, no real decoded No Man's Sky
-save, no real Schedule I save loaded in game, and no Python shared library
-(`libpython3.12.so.1.0`) for PyInstaller. Schedule I forms were checked against public
-Schedule I save files and synthetic fixtures only.
+save, and no Python shared library (`libpython3.12.so.1.0`) for PyInstaller.
 
 ## 1. Summary of results
 
 | Check | Result |
 | --- | --- |
 | Bytecode compilation: `python3 -m compileall -q xbox_save_editor tools tests run_xcse.py` | **Passed** (all files compiled) |
-| Unit and integration tests: `python3 -m unittest discover -s tests -t . -v` | **155 tests run: 153 passed, 0 failed, 2 skipped** |
+| Unit and integration tests: `python3 -m unittest discover -s tests -t . -v` | **143 tests run: 141 passed, 0 failed, 2 skipped** |
 | Skipped tests | 2 GUI smoke tests in `tests/test_ui_smoke.py` — skipped because Tkinter is not installed in this environment |
 | Windows executable (`dist\XCSE\XCSE.exe`) | **Not built** — no Windows toolchain on this VM (PyInstaller cannot cross-compile for Windows) |
 | Windows installer (`Output\XCSE_v24.0.6_Setup.exe`) | **Not compiled** — needs Windows and Inno Setup 6 |
@@ -35,8 +33,7 @@ real Xbox account or real cloud data was touched.
 | `tests/test_save_editor.py` | 23 | Exact float text (`RawFloat`) and key order; strict JSON duplicate-key/constant/trailing-data rejection; JSON Pointer escaping and edits; bundled mapping data (> 1000 keys, notices present); active Base/Expedition context; event sections; overview fields; player fields and currency labels; unsigned currency conversion and bounds (4,000,000,000 stored as `-294967296`); all-or-nothing form validation; JSON-safe float editing; record lists, inventories, slot labels and slot fields; summary text; All values tree rows with readable labels; node type-preserving edit; rename/add/delete and refusals; save/read-back round-trips for `hgsv2`, `nms_lz4`, `raw_lz4`, `plain` and `json` with timestamped backup, unchanged no-op, invalid JSON refusal, encoding-error refusal and new-file Save As. |
 | `tests/test_settlements.py` | 20 | Player identity discovery from `UsedDiscoveryOwnersV2`; owner status evaluation; scan report and diagnostics (unmatched owner, mixed identifiers, blank owner, missing owner, duplicate settlement `UniqueId`, repeated seed, conflicting ownership, ring-buffer index, orphan history/local data, duplicate IDs across files, invalid JSON); before/after preview; refuses invented fields or missing `Owner`; refuses file changed since inspection; confirmation and overwrite consent required; apply creates verified `SettlementStatesV2` backup, atomic write, whole-document validation, never overwrites an earlier backup; second apply is a no-op; `TS` only changed when requested; rollback when post-validation fails; compare backup/current; restore from backup; invalid identities refused; compact style preserved. |
 | `tests/test_nmse.py` | 11 | NMSE editor backend (used by the Save Editor NMSE view): executable validation and detection helpers, layout, export, JSON validation, compare, validated import with backup and rollback. |
-| `tests/test_cloud_sync.py` | 15 | Backend status reports experimental download/upload with conflict protection and all active modules present; title metadata and target validation; clear error messages; log redaction; game store validation and persistence (including the built-in Schedule I preset); Schedule I preset activation, `7cf0dd7a` SCID suffix check, Title Hub SCID lookup and missing-SCID refusal; upload workflow with fake storage: plan and preview, tamper refusal, successful upload with lock, independent before-upload backup, read-back verification, after-upload backup, journal and lock release; conflict detected before any write; cloud lock conflict; lock-release failure journaled; restore-originals mode; "no changes" refusal; tampered plan refused. |
-| `tests/test_schedule_one.py` | 13 | Schedule I local slot discovery (old and current layouts, slot limit, newest-first ordering, description), manual slot folder choice and file list order; automatic document detection and file kind; Money, Rank and XP, Time, Game and organisation, Metadata, player and other-type sections; non-mutating form apply, float and bool edits, key order preservation, invalid input refusal; player cash in JSON-string and object `CashData` entries; summary lines; save round-trip with timestamped backup, unchanged no-op and refusal of invalid edits. |
+| `tests/test_cloud_sync.py` | 15 | Backend status reports experimental download/upload with conflict protection and all active modules present; title metadata and target validation; clear error messages; log redaction; game store validation and persistence; absence of the removed Schedule I preset; upload workflow with fake storage: plan and preview, tamper refusal, successful upload with lock, independent before-upload backup, read-back verification, after-upload backup, journal and lock release; conflict detected before any write; cloud lock conflict; lock-release failure journaled; restore-originals mode; "no changes" refusal; tampered plan refused. |
 | `tests/test_corvette_optimizer.py` | 21 | Tazmd Corvette Optimizer 2.1.1 mapping tables and reverse maps; ship slots and Corvette base matching (`PlayerShipBase`, `UserData`, names, readable-key saves); `.nmscorv`, `.nmsship` and `.so` export layouts and exact float text; backup of an existing export target and no-op for identical data; reading `.nmscorv`/`.json`/`.nmsship`/`.so`/objects/full-base files and rejecting bad ZIP, JSON, objects and missing parts; imports into raw-key and readable-key saves with target base `UserData`, `BaseType`, position and metadata preserved; `Default` name fallback; `.so` ownership-only name preservation; objects-only imports; refusals for non-Corvette and empty slots, bad indices and non-NMS documents. |
 | `tests/test_release_metadata.py` | 11 | Version 24.0.6, product name, publisher and copyright across `__init__.py`, `pyproject.toml`, `version_info.txt`, `installer/XCSE.iss` (including UTF-8 BOM and required files), `XCSE.spec` (including `save_codec`, `save_editor`, `json_editor` and mapping data files), `build_exe.bat`, `build_windows_installer.bat`, `run_windows.bat`, `requirements-build.txt`, README, changelog, Windows build guide and this report; GUI version branding strings; icon structure (16/32/48/64/256 PNG images inside ICO) and 256 px logo. |
 | `tests/test_ui_smoke.py` | 2 (skipped) | Window construction, page set, version title, editor load and validation label. Runs only when Tkinter and a display exist. |
@@ -64,14 +61,6 @@ real Xbox account or real cloud data was touched.
   `nms_cloud/nmse.py` is covered by the 11 tests in `tests/test_nmse.py`, and the new GUI
   wiring is checked by `tests/test_ui_static.py`. Export, launch, compare and import from
   the GUI were not run.
-- **Schedule I support:** field names and the slot layout were checked against public
-  Schedule I save files (Money, Rank, Time, Game, Metadata, Player and Inventory with
-  `CashData` items stored as JSON strings inside `Items`). Temporary `SaveGame_N` folders and
-  synthetic JSON files cover discovery, selection, form edits, embedded cash edits, summary
-  lines and save with backup. **Not verified:** opening a real Schedule I save in the GUI,
-  loading an edited save in Schedule I, and Xbox cloud download/upload for Schedule I. The
-  public SCID is not known, so download reads it from Title Hub and checks the `7cf0dd7a`
-  suffix; that lookup was tested only with fake Title Hub entries.
 - **Tazmd NMS Corvette Optimizer ship files:** the `.nmscorv`, `.nmsship` and `.so`
   layouts, key names (`Mapper` 57 pairs, `MapperSO` 60 pairs), `Default` name handling and
   target base preservation rules were taken from the public Tazmd NMS Corvette Optimizer
@@ -162,8 +151,6 @@ never claims to fix other causes. Settlement repairs were not tested in the game
    graphical editor were tested only with synthetic saves. Real saves may contain format
    details or field names that need adjustment. Test on a copied save with a known backup
    before writing to a real save, and check the result in game before uploading to Xbox cloud.
-   **Schedule I** forms were also not tested with a save loaded in the game; test on a copy
-   of a real `SaveGame_N` folder and check the result in Schedule I before using the save.
 4. **No live Xbox service test.** Sign-in through the Xbox app, real download, real upload,
    real cloud lock contention and real title-history lookup were not exercised. Download and
    upload are marked **experimental** in the app. Upload was tested only against a simulated
@@ -181,11 +168,7 @@ never claims to fix other causes. Settlement repairs were not tested in the game
    this VM's Python has no `libpython3.12.so.1.0`, so even the collection step could not run.
    Hidden imports, package data and the bundled mapping files were verified by reading the
    spec and by existence tests.
-8. **Schedule I Xbox cloud preset not tested against live Xbox.** The preset carries the
-   public Title ID `2096160122` and PFN `TylersVideoGameStudio.ScheduleI_fqd73tm7teh7p`, but
-   the SCID is read from Xbox Title Hub at download time. Real Title Hub output, cloud
-   container layout and upload for Schedule I were not tested.
-9. **Tazmd Corvette Optimizer interop not tested against the real app or a real Corvette.**
+8. **Tazmd Corvette Optimizer interop not tested against the real app or a real Corvette.**
    The file format and key maps come from the public Optimizer 2.1.1 release, and tests use
    synthetic saves and files. Open a real Corvette save, export each format, load it in the
    Windows Optimizer (or import a file exported by the Optimizer), and check the result in
@@ -222,13 +205,7 @@ Then check:
    detect or locate `NMSE.exe`, choose the download, export, open the `nmse` folder in NMSE,
    save a small edit, compare, import, confirm the `nmse-backups` backup, and check that the
    built-in Save Editor still opens the edited file.
-8. With a **copied Schedule I save folder**: open **Save Tools → OPEN SCHEDULE I SAVE…**,
-   choose a slot and `Money.json`, edit `OnlineBalance`, apply and save, reload and confirm
-   the backup and new value. Check the Rank, Time, Game, Metadata and player cash forms.
-   Then load the save in Schedule I on a disposable save and confirm the values in game.
-   For Xbox cloud, confirm that the Schedule I preset download obtains a SCID ending in
-   `7cf0dd7a` before any upload test.
-9. With a **copied real Corvette save**: in **Save Editor → Starships**, select the
+8. With a **copied real Corvette save**: in **Save Editor → Starships**, select the
    Corvette, use **EXPORT SHIP FILE…** for `.nmscorv`, `.nmsship` and `.so`, and open each
    file in the Windows Tazmd NMS Corvette Optimizer. Then export a ship from the Optimizer
    and use **IMPORT SHIP FILE…** in XCSE; confirm the build objects, ownership and name,

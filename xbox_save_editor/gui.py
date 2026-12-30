@@ -441,7 +441,7 @@ class App(tk.Tk):
         left = tk.Frame(hero, bg=PANEL)
         left.pack(side="left", fill="both", expand=True, padx=20, pady=16)
         tk.Label(left, text="COMMAND DASHBOARD", bg=PANEL, fg=FG, font=_font(20, True)).pack(anchor="w")
-        tk.Label(left, text="Back up Xbox saves, edit No Man's Sky and Schedule I saves in the built-in graphical editor or NMSE, and repair stale settlement ownership. No separate editor is needed for the built-in mode.",
+        tk.Label(left, text="Back up Xbox saves, edit No Man's Sky saves in the built-in graphical editor or NMSE, and repair stale settlement ownership. No separate editor is needed for the built-in mode.",
                  bg=PANEL, fg=MUTED, font=_font(10), wraplength=760, justify="left").pack(anchor="w", pady=(4, 6))
         tk.Label(left, text=f"{APP_NAME}   \u2022   Version {APP_VERSION}   \u2022   {APP_PUBLISHER}   \u2022   {APP_COPYRIGHT}",
                  bg=PANEL, fg=GOLD, font=_font(9, True)).pack(anchor="w")
@@ -457,7 +457,7 @@ class App(tk.Tk):
             ("saves", "LOCAL SAVE PACKAGES", "\u2014", "Not scanned"),
             ("backups", "VERIFIED BACKUPS", "0", "SHA-256 checked"),
             ("cloud", "XBOX CLOUD SYNC", "EXPERIMENTAL", "Download / upload"),
-            ("editor", "SAVE EDITOR", "READY", "NMS, Schedule I + NMSE"),
+            ("editor", "SAVE EDITOR", "READY", "NMS + NMSE"),
             ("nmse", "NMSE EDITOR", "NOT SET", "External editor"),
             ("settlement", "SETTLEMENT RECOVERY", "NO SCAN", "Owner diagnostics"),
         ]
@@ -531,7 +531,7 @@ class App(tk.Tk):
             self.card_subs["editor"].configure(text=Path(self.selected_file).name)
         else:
             self.card_values["editor"].configure(text="READY", fg=GREEN)
-            self.card_subs["editor"].configure(text="NMS, Schedule I + NMSE")
+            self.card_subs["editor"].configure(text="NMS + NMSE")
         nmse_path = self.settings.get("nmse_executable", "")
         if nmse_path and Path(nmse_path).is_file():
             self.card_values["nmse"].configure(text="CONFIGURED", fg=GREEN)
@@ -790,7 +790,7 @@ class App(tk.Tk):
     # ------------------------------------------------------------------ #
     def _build_editor(self, page):
         self._page_header(page, "SAVE EDITOR",
-                          "Full graphical No Man's Sky and Schedule I save editor with raw JSON fallback and an optional NMSE "
+                          "Full graphical No Man's Sky save editor with raw JSON fallback and an optional NMSE "
                           "editor view. Opens Xbox cloud data files, .hg saves and JSON. A backup is made before every write.")
         bar = tk.Frame(page, bg=BG)
         bar.pack(fill="x", pady=(0, 6))
@@ -1181,8 +1181,7 @@ class App(tk.Tk):
             self._graph_game = ""
             self.section_list.delete(0, "end")
             self.graph_title.set("No save loaded")
-            self.graph_subtitle.set("Click OPEN SAVE or OPEN SCHEDULE I SAVE and choose a No Man's Sky save (.hg, Xbox data file), "
-                                    "a Schedule I JSON save or any JSON file.")
+            self.graph_subtitle.set("Click OPEN SAVE and choose a No Man's Sky save (.hg, Xbox data file) or any JSON file.")
             self._add_graph_note("The built-in graphical editor reads the save directly. No other editor is needed.")
             return
         try:
@@ -1196,20 +1195,11 @@ class App(tk.Tk):
             self._add_graph_note("Switch to RAW JSON, fix the error, then return to GRAPHICAL.", "#ff7d86")
             return
         mapping = save_edit.default_key_map()
-        try:
-            from . import schedule_one
-            is_schedule_one = schedule_one.detect_document(root, self.selected_file)
-        except Exception:
-            schedule_one, is_schedule_one = None, False
         if save_edit.detect_save_kind(root, mapping):
             self._graph_game = "nms"
-            sections = save_edit.events_sections(root, mapping)
-        elif is_schedule_one:
-            self._graph_game = "schedule_one"
-            sections = schedule_one.sections(root, self.selected_file)
         else:
             self._graph_game = ""
-            sections = save_edit.events_sections(root, mapping)
+        sections = save_edit.events_sections(root, mapping)
         self._graph_sections = sections
         self.section_list.delete(0, "end")
         for section in sections:
@@ -1254,17 +1244,6 @@ class App(tk.Tk):
             return
         mapping = save_edit.default_key_map()
         section_id = section["id"]
-        if getattr(self, "_graph_game", "") == "schedule_one":
-            from . import schedule_one
-            kind = schedule_one.file_kind(root, self.selected_file)
-            self._add_graph_note(schedule_one.section_note(kind))
-            specs = schedule_one.section_fields(section_id, root, self.selected_file)
-            if specs:
-                self._add_graph_fields(specs)
-            else:
-                self._add_graph_note("No editable scalar values were found in this section. "
-                                     "Use All values or RAW JSON to edit this file.")
-            return
         if section_id == "overview":
             self._add_graph_note("File and save details. Edit a value, then click APPLY CHANGES.")
             self._add_graph_fields(save_edit.overview_fields(root, mapping))
@@ -1474,11 +1453,7 @@ class App(tk.Tk):
         values = [bool(item["var"].get()) if item["kind"] == "bool" else item["var"].get()
                   for item in self._graph_fields]
         try:
-            if getattr(self, "_graph_game", "") == "schedule_one":
-                from . import schedule_one
-                root, changes = schedule_one.apply_fields(root, specs, values)
-            else:
-                root, changes = save_edit.apply_field_specs(root, specs, values)
+            root, changes = save_edit.apply_field_specs(root, specs, values)
         except (save_edit.FieldEditError, JsonValidationError) as exc:
             messagebox.showerror("Change rejected", str(exc), parent=self)
             return
@@ -1826,13 +1801,6 @@ class App(tk.Tk):
             return False
         meta = dict(info["meta"])
         meta["source_path"] = str(path)
-        try:
-            from . import schedule_one
-            schedule_doc = schedule_one.detect_document(save_edit.parse_document(info["text"]), path)
-        except Exception:
-            schedule_doc = False
-        if schedule_doc:
-            meta["label"] = "Schedule I JSON"
         self.settings["last_json_dir"] = str(path.parent)
         save_settings(self.settings)
         self._graph_section_id = "overview"
@@ -2090,7 +2058,7 @@ class App(tk.Tk):
         for line in (
             "Download: experimental. The original project reports a real-account download worked; this build was not tested against live Xbox services.",
             "Upload: experimental. Tested against a simulating server only; a real-account upload is not confirmed. Every upload stops on conflict and keeps a before-upload backup.",
-            "Built-in games: No Man's Sky and Schedule I. No Man's Sky IDs are checked locally; Schedule I's SCID is read from Xbox Title Hub at download. For other games, ADD GAME validates the IDs. Authentication and conflict protection are never bypassed.",
+            "Built-in game: No Man's Sky. Other games can be added with validated IDs. Authentication and conflict protection are never bypassed.",
         ):
             tk.Label(notes, text="\u2022 " + line, bg=PANEL, fg=MUTED, font=_font(9), wraplength=1000,
                      justify="left").pack(anchor="w", padx=14, pady=1)
@@ -2119,9 +2087,8 @@ class App(tk.Tk):
         elif not status["windows_available"]:
             text = "Cloud download and upload need Windows 10/11 with the Xbox app. They are disabled on this system. Diagnostics and local tools still work."
         else:
-            text = ("Backend ready. Built-in games: No Man's Sky (Title ID 964706972) and Schedule I (Title ID 2096160122, "
-                    "SCID from Xbox Title Hub at download). Conflict protection: ON. Before-upload backup: ON. "
-                    "Upload verification: ON.")
+            text = ("Backend ready. Built-in game: No Man's Sky (Title ID 964706972). Conflict protection: ON. "
+                    "Before-upload backup: ON. Upload verification: ON.")
         self.cloud_status_var.set(text)
         if hasattr(self, "card_values"):
             self._refresh_dashboard()
@@ -2145,10 +2112,6 @@ class App(tk.Tk):
         if g["title_id"] == cloud_games.NMS["title_id"]:
             problems = validate_target(g["title_id"], g["scid"])
             check = "SCID / Title ID valid for No Man's Sky" if not problems else "CHECK: " + "; ".join(problems)
-        elif g["title_id"] == cloud_games.SCHEDULE_I["title_id"]:
-            check = "Built-in Schedule I \u2022 experimental"
-            if not g.get("scid"):
-                check += " \u2022 SCID read from Xbox Title Hub at download"
         else:
             check = "Other game \u2022 experimental"
         pfn = g.get("pfn") or "read from Xbox at sign-in"
@@ -2512,68 +2475,6 @@ class App(tk.Tk):
         except Exception as exc:
             messagebox.showerror("Could not launch NMSE", redact(exc), parent=self)
 
-    def _browse_schedule_one_slot(self):
-        from . import schedule_one
-        initial = self.settings.get("last_schedule_one_dir") or str(schedule_one.save_root())
-        if not Path(initial).is_dir():
-            initial = self.settings["backup_dir"]
-        folder = filedialog.askdirectory(parent=self, title="Choose a Schedule I SaveGame folder", initialdir=initial)
-        if not folder:
-            return None
-        slot = schedule_one.slot_folder(folder)
-        if slot is None:
-            messagebox.showinfo("Choose a save slot",
-                                "Choose the SaveGame_N folder that contains Game.json or Money.json.", parent=self)
-            return None
-        self.settings["last_schedule_one_dir"] = str(slot)
-        save_settings(self.settings)
-        return slot
-
-    def open_schedule_one_save(self):
-        """Find local Schedule I PC saves and open one JSON file in the built-in editor."""
-        from . import schedule_one
-        saves = schedule_one.find_local_saves()
-        chosen = None
-        if saves:
-            result = self._choose_dialog(
-                "Open a Schedule I save",
-                f"Local Schedule I saves were found in {schedule_one.save_root()}. Close the game first. "
-                "Choose a save slot, or browse for a SaveGame_N folder.",
-                [schedule_one.describe_slot(save) for save in saves],
-                confirm_label="CHOOSE SAVE",
-                extra_buttons=[("BROWSE FOR FOLDER\u2026", "browse")],
-            )
-            if result["extra"] == "browse":
-                chosen = self._browse_schedule_one_slot()
-            elif result["index"] is not None:
-                chosen = saves[result["index"]]["path"]
-        else:
-            messagebox.showinfo(
-                "Schedule I saves",
-                "No local Schedule I saves were found in:\n\n" + str(schedule_one.save_root()) +
-                "\n\nUse Browse to choose a SaveGame_N folder, or OPEN SAVE to choose any JSON file.",
-                parent=self)
-            chosen = self._browse_schedule_one_slot()
-        if not chosen:
-            return
-        choices = schedule_one.file_choices(chosen)
-        if not choices:
-            messagebox.showinfo("No Schedule I files", f"No .json files were found in:\n\n{chosen}", parent=self)
-            return
-        result = self._choose_dialog(
-            "Open a Schedule I file",
-            "Choose a file to edit. Money, Rank, Time, Game, the player inventory and Metadata have built-in forms. "
-            "Every file can also be edited through All values or RAW JSON.",
-            [choice["label"] for choice in choices], confirm_label="OPEN IN SAVE EDITOR")
-        if result["index"] is None:
-            return
-        if not self._discard_if_dirty():
-            return
-        path = choices[result["index"]]["path"]
-        if self._open_save_path(path):
-            self._set_editor_mode("graphical")
-            self._show_page("editor")
-
     def editor_open_download(self):
         """Open one editable save file from a cloud download in the built-in editor."""
         folder = self._pick_download_folder("Choose a cloud download folder")
@@ -2638,7 +2539,7 @@ class App(tk.Tk):
     # ------------------------------------------------------------------ #
     def _build_nms(self, page):
         self._page_header(page, "SAVE TOOLS",
-                          "Inspect encoded save files, open No Man's Sky or Schedule I saves in the built-in graphical Save "
+                          "Inspect encoded save files, open No Man's Sky saves in the built-in graphical Save "
                           "Editor, use NMSE as an external editor, validate JSON and scan decoded saves.")
         row = tk.Frame(page, bg=BG)
         row.pack(fill="x", pady=(0, 4))
@@ -2647,19 +2548,11 @@ class App(tk.Tk):
         self._button(row, "INSPECT SAVE FILE", self.inspect_save_file_dialog, tone="gold").pack(side="left", padx=6)
         self._button(row, "OPEN NMSE EDITOR", self.open_nmse_editor_page).pack(side="left", padx=6)
         self._button(row, "OPEN DOWNLOADS", self.open_downloads_folder, tone="ghost").pack(side="right")
-        row2 = tk.Frame(page, bg=BG)
-        row2.pack(fill="x", pady=(4, 0))
-        self._button(row2, "OPEN SCHEDULE I SAVE\u2026", self.open_schedule_one_save, tone="gold", padx=12, pady=6,
-                     font_size=8).pack(side="left", padx=(0, 8))
-        tk.Label(row2, text="Finds SaveGame_1 to SaveGame_5 in %USERPROFILE%/AppData/LocalLow/TVGS/Schedule I/Saves. "
-                            "Money, Rank, Time, Game, Metadata and player cash get graphical forms.",
-                 bg=BG, fg=MUTED, font=_font(8), justify="left", wraplength=760, anchor="w").pack(
-            side="left", fill="x", expand=True)
         self.tools_hint = tk.StringVar(
             value="Built-in decoder: Xbox HGSAVEV2, NMS LZ4 stream, raw LZ4, plain JSON and JSON files. "
-                  "Schedule I JSON saves open directly. Edits are saved in the same format with a backup.")
+                  "Edits are saved in the same format with a backup.")
         tk.Label(page, textvariable=self.tools_hint, bg=BG, fg=MUTED, font=_mono(9), anchor="w",
-                 wraplength=1000).pack(fill="x", pady=(2, 8))
+                 wraplength=1000).pack(fill="x", pady=(6, 8))
 
         tk.Label(page, text="DECODED SAVE DIAGNOSTICS", bg=BG, fg=FAINT, font=_font(8, True)).pack(anchor="w")
         flow = tk.Frame(page, bg=BG)
@@ -2681,8 +2574,7 @@ class App(tk.Tk):
         return (
             "BUILT-IN WORKFLOW (NO SEPARATE EDITOR)\n"
             "1. Download a verified Xbox cloud backup in Xbox Cloud Sync.\n"
-            "2. Click OPEN DOWNLOAD IN EDITOR (or OPEN SAVE IN EDITOR) and choose a save file. For a local Schedule I "
-            "PC save, click OPEN SCHEDULE I SAVE.\n"
+            "2. Click OPEN DOWNLOAD IN EDITOR (or OPEN SAVE IN EDITOR) and choose a save file.\n"
             "3. Use the GRAPHICAL sections or RAW JSON to edit. Click SAVE (or APPLY CHANGES first).\n"
             "   XCSE decodes the file, validates it, makes a timestamped backup and writes it back in the same format.\n"
             "4. Use Xbox Cloud Sync -> 3. UPLOAD and pick the same download. Upload checks for cloud changes first.\n"
@@ -2697,11 +2589,7 @@ class App(tk.Tk):
             "The graphical sections cover save overview, player values and currencies, starships, multi-tools, "
             "inventories, settlements, frigates, exocraft, companions and every field through All values.\n"
             "Unknown fields stay in the save. Obfuscated game keys are matched with the built-in key map.\n"
-            "A backup of the current file is always made before a save is written.\n\n"
-            "SCHEDULE I SAVE SUPPORT\n"
-            "Schedule I keeps each slot in SaveGame_1 to SaveGame_5 as plain JSON files. OPEN SCHEDULE I SAVE finds "
-            "local PC saves in %USERPROFILE%/AppData/LocalLow/TVGS/Schedule I/Saves. The graphical forms edit Money, "
-            "Rank, Time, Game, Metadata and player cash; every other field is in All values and RAW JSON.\n"
+            "A backup of the current file is always made before a save is written.\n"
         )
 
     def open_downloads_folder(self):
@@ -3313,13 +3201,11 @@ class App(tk.Tk):
         about = (
             "Back up, inspect, edit and recover Xbox game saves.\n"
             "Save Library: local Xbox save discovery, SHA-256 backups, verification and safe restore.\n"
-            "Save Editor: full graphical No Man's Sky and Schedule I save editor with raw JSON fallback, optional NMSE "
+            "Save Editor: full graphical No Man's Sky save editor with raw JSON fallback, optional NMSE "
             "editor hand-off, built-in save decoder and encoder, validation, tree view, search and replace, undo/redo, "
             "comparison and backups. Starships: Tazmd NMS Corvette Optimizer ship file export/import "
             "(.nmscorv, .nmsship, .so).\n"
-            "Schedule I saves: local SaveGame_1 to SaveGame_5 JSON files, built-in Money, Rank, Time, Game, Metadata "
-            "and player-cash forms, plus All values and RAW JSON.\n"
-            "Save Tools: inspect encoded saves, open Schedule I saves, validate JSON and scan decoded saves.\n"
+            "Save Tools: inspect encoded saves, validate JSON and scan decoded saves.\n"
             "Settlement Recovery: owner diagnostics and guarded, previewed Owner metadata repair.\n\n"
             "Xbox Cloud Sync is experimental. It uses the Xbox app's own signed-in account through the "
             "native broker and never bypasses Xbox authentication or conflict protection.\n\n"

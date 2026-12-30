@@ -1088,14 +1088,8 @@ def summarize_document(root: Any, mapping: KeyMap | None = None, meta: dict | No
         lines.append(f"JSON root: array with {len(root)} item(s)")
     else:
         lines.append("JSON root: " + value_kind(root))
-    from . import schedule_one
-
     nms_layout = detect_save_kind(root, mapping)
-    schedule_layout = schedule_one.detect_document(root)
     lines.append("No Man's Sky save layout: " + ("yes" if nms_layout else "not detected"))
-    if schedule_layout:
-        lines.append("Schedule I save layout: yes")
-        lines.extend(schedule_one.summary_lines(root, (meta or {}).get("source_path")))
     player_ptr, player = find_active_player(root, mapping)
     if player:
         lines.append("Active player state: " + player_ptr)
@@ -1112,8 +1106,8 @@ def summarize_document(root: Any, mapping: KeyMap | None = None, meta: dict | No
                                                  for inv in inventories))
     else:
         lines.append("Inventories: none found with readable key names")
-    if not nms_layout and not schedule_layout:
+    if not nms_layout:
         lines.append("")
-        lines.append("This is valid JSON, but it has no readable No Man's Sky or Schedule I "
+        lines.append("This is valid JSON, but it has no readable No Man's Sky "
                      "top-level fields. You can still edit every value in the editor.")
     return "\n".join(lines)

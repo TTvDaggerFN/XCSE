@@ -19,7 +19,7 @@ NMS_MODULES = [
 ]
 hiddenimports = ["xbox_save_editor.nms_cloud." + name for name in NMS_MODULES] + [
     "xbox_save_editor.save_editor", "xbox_save_editor.json_editor",
-    "xbox_save_editor.schedule_one", "xbox_save_editor.corvette_optimizer",
+    "xbox_save_editor.corvette_optimizer",
 ]
 
 a = Analysis(
