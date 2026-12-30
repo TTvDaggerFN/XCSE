@@ -104,6 +104,17 @@ class JsonEditorTests(unittest.TestCase):
         new = '{\n  "a": 1,\n  "b": 3,\n  "c": 4\n}'
         self.assertEqual(je.changed_line_numbers(old, new), {3, 4})
         self.assertEqual(je.changed_line_numbers(old, old), set())
+        # Large saves must not use a quadratic line diff (the old editor froze here).
+        lines = ['{'] + [f'  "k{i}": {i},' for i in range(12000)] + ['}']
+        big_old = "\n".join(lines)
+        edited = lines.copy()
+        edited[3001] = '  "k3000": "edited",'
+        edited[9001] = '  "k9000": "edited",'
+        big_new = "\n".join(edited)
+        self.assertEqual(je.changed_line_numbers(big_old, big_old), set())
+        self.assertEqual(je.changed_line_numbers(big_old, big_new), {3002, 9002})
+        inserted = lines[:2000] + ['  "inserted": true,'] + lines[2000:]
+        self.assertEqual(je.changed_line_numbers(big_old, "\n".join(inserted)), {2001})
         diff = je.unified_text_diff(old, new)
         self.assertIn('-  "b": 2', diff)
         self.assertIn('+  "b": 3', diff)

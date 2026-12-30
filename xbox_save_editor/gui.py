@@ -83,6 +83,7 @@ class App(tk.Tk):
         self.current_baseline = ""
         self._editor_after = None
         self._editor_dirty = False
+        self._editor_task_active = False
         self._editor_find_matches: list[dict] = []
         self._editor_find_pos = -1
         self._save_meta: dict | None = None
@@ -1700,12 +1701,12 @@ class App(tk.Tk):
                 pass
         self._editor_after = self.after(delay, self._update_editor_state)
 
-    def _update_editor_state(self, refresh_tree=False):
+    def _update_editor_state(self, refresh_tree=False, skip_diff=False):
         self._editor_after = None
         text = self._editor_text()
         self.json_text.tag_remove("changed", "1.0", "end")
         self.json_text.tag_remove("error", "1.0", "end")
-        changed = changed_line_numbers(self.current_baseline, text)
+        changed = set() if skip_diff else changed_line_numbers(self.current_baseline, text)
         for line in changed:
             self.json_text.tag_add("changed", f"{line}.0", f"{line}.end+1c")
         ok, message, line, column = validate_json_text(text)
@@ -1750,7 +1751,8 @@ class App(tk.Tk):
             self.json_tree.insert("", "end", iid="__truncated__", text="\u2026 tree display limited to 4000 rows \u2026",
                                   values=("use the raw JSON view or Compare", "note"))
 
-    def _load_editor_text(self, text: str, path: Path | None, meta: dict | None = None):
+    def _load_editor_text(self, text: str, path: Path | None, meta: dict | None = None,
+                         preserve_graph_section: bool = False):
         self.json_text.delete("1.0", "end")
         self.json_text.insert("1.0", text)
         self.json_text.edit_reset()
@@ -1767,9 +1769,9 @@ class App(tk.Tk):
         self._graph_redo = []
         self._node_pointer = ""
         self.json_text.see("1.0")
-        self._update_editor_state(refresh_tree=True)
+        self._update_editor_state(refresh_tree=True, skip_diff=True)
         if self._editor_mode == "graphical":
-            self._refresh_graph_view(preserve_section=False)
+            self._refresh_graph_view(preserve_section=preserve_graph_section)
 
     def _discard_if_dirty(self) -> bool:
         if not self._editor_dirty:
@@ -1778,6 +1780,9 @@ class App(tk.Tk):
                                    "The save editor has unsaved changes. Discard them and continue?", parent=self)
 
     def open_save(self):
+        if self._editor_task_active:
+            messagebox.showinfo("Please wait", "A save file operation is still running. Wait for it to finish.", parent=self)
+            return
         f = filedialog.askopenfilename(
             parent=self, title="Open a save file, downloaded data file or JSON",
             initialdir=self.settings.get("last_json_dir", self.settings["backup_dir"]),
@@ -1786,45 +1791,82 @@ class App(tk.Tk):
             return
         if not self._discard_if_dirty():
             return
-        self._open_save_path(Path(f))
+
+        def opened(ok):
+            if not ok:
+                return
+            if self._editor_mode == "nmse":
+                self._set_editor_mode("graphical")
+            self._show_page("editor")
+
+        self._open_save_path(Path(f), on_opened=opened)
 
     def open_json(self):
         """Backward-compatible name for :meth:`open_save`."""
         self.open_save()
 
-    def _open_save_path(self, path: Path):
-        try:
+    def _open_save_path(self, path: Path, *, on_opened=None, preserve_section: str | None = None):
+        if self._editor_task_active:
+            self.log("Another file operation is still running. Wait for it to finish.", "warn")
+            return False
+        self._editor_task_active = True
+
+        def work():
             info = save_edit.read_save_file(path)
             pretty = save_edit.format_document(info["text"])
-        except (JsonValidationError, save_codec.SaveFormatError, OSError) as exc:
-            messagebox.showerror("Cannot open save", f"{path}\n\n{exc}", parent=self)
-            return False
-        meta = dict(info["meta"])
-        meta["source_path"] = str(path)
-        self.settings["last_json_dir"] = str(path.parent)
-        save_settings(self.settings)
-        self._graph_section_id = "overview"
-        self._graph_record_index = 0
-        self._graph_inventory_index = 0
-        self._graph_slot_index = 0
-        self._load_editor_text(pretty, path, meta=meta)
-        self.log(f"Opened {path.name}: {meta.get('label', info['label'])}, {info['size']} byte(s), valid JSON.", "ok")
-        self._refresh_dashboard()
+            return info, pretty
+
+        def done(result, error):
+            self._editor_task_active = False
+            if error is not None:
+                self.log(f"Could not open {path.name}: {error}", "error")
+                messagebox.showerror("Cannot open save", f"{path}\n\n{redact(error)}", parent=self)
+                if on_opened is not None:
+                    on_opened(False)
+                return
+            info, pretty = result
+            meta = dict(info["meta"])
+            meta["source_path"] = str(path)
+            self.settings["last_json_dir"] = str(path.parent)
+            save_settings(self.settings)
+            if preserve_section is None:
+                self._graph_section_id = "overview"
+                self._graph_record_index = 0
+                self._graph_inventory_index = 0
+                self._graph_slot_index = 0
+            else:
+                self._graph_section_id = preserve_section
+            self._load_editor_text(pretty, path, meta=meta,
+                                   preserve_graph_section=preserve_section is not None)
+            self.log(f"Opened {path.name}: {meta.get('label', info['label'])}, {info['size']} byte(s), valid JSON.", "ok")
+            self._refresh_dashboard()
+            if on_opened is not None:
+                on_opened(True)
+
+        self._run_task(work, done, f"Reading {path.name}\u2026")
         return True
 
     def reload_editor(self):
         if not self.selected_file:
             return
+        if self._editor_task_active:
+            messagebox.showinfo("Please wait", "A save file operation is still running. Wait for it to finish.", parent=self)
+            return
         if self._editor_dirty and not messagebox.askyesno("Reload file?", "Discard unsaved changes and reload from disk?", parent=self):
             return
+        path = self.selected_file
         section = self._graph_section_id
-        if self._open_save_path(self.selected_file):
-            self._graph_section_id = section
-            if self._editor_mode == "graphical":
-                self._refresh_graph_view(preserve_section=True)
-            self.log(f"Reloaded: {self.selected_file}")
+
+        def opened(ok):
+            if ok:
+                self.log(f"Reloaded: {path}")
+
+        self._open_save_path(path, on_opened=opened, preserve_section=section)
 
     def save_json_file(self, as_new: bool = False):
+        if self._editor_task_active:
+            messagebox.showinfo("Please wait", "A save file operation is still running. Wait for it to finish.", parent=self)
+            return
         target = self.selected_file
         meta = dict(self._save_meta) if self._save_meta else None
         if as_new or target is None:
@@ -1839,51 +1881,73 @@ class App(tk.Tk):
             target = Path(f)
             if self.selected_file is None or target != self.selected_file:
                 meta = None
-                if target.exists() and target.is_file() and target.suffix.lower() != ".json":
-                    try:
-                        existing = save_codec.decode_file(target)
-                        meta = {key: existing[key] for key in ("format", "encoding", "had_nul", "label")}
-                    except (save_codec.SaveFormatError, OSError):
-                        meta = None
-                if meta is None:
-                    meta = save_codec.guess_meta(target, self._editor_text())
         if not as_new and target == self.selected_file and not self._editor_dirty and target.exists():
             messagebox.showinfo("No changes", "The save has no changes to write.", parent=self)
             return
-        if meta is None:
-            meta = save_codec.guess_meta(target, self._editor_text())
         text = self._editor_text()
         backup_root = Path(self.settings["backup_dir"]) / "editor-backups"
-        try:
-            result = save_edit.save_text_file(target, text, meta, backup_root=backup_root)
-        except (JsonValidationError, save_codec.SaveFormatError, OSError) as exc:
-            messagebox.showerror("Save rejected", f"Nothing was saved:\n\n{exc}", parent=self)
-            self._update_editor_state()
-            return
-        if result.get("unchanged"):
-            messagebox.showinfo("No changes", "The save data is the same as the file on disk. Nothing was written.", parent=self)
-            return
-        try:
-            saved_text = save_edit.format_document(result["text"])
-        except JsonValidationError:
-            saved_text = result["text"]
-        self.selected_file = target
-        self._save_meta = dict(result["meta"])
-        self.file_label.set(self._file_label_text(target))
-        self.json_text.delete("1.0", "end")
-        self.json_text.insert("1.0", saved_text)
-        self.json_text.edit_reset()
-        self.current_baseline = saved_text
-        self._editor_dirty = False
-        self._update_editor_state(refresh_tree=True)
-        if self._editor_mode == "graphical":
-            self._refresh_graph_view(preserve_section=True)
-        backup_text = str(result["backup"]) if result.get("backup") else "none (new file)"
-        label = result["meta"].get("label") or meta.get("label") or "save"
-        self.log(f"Saved {target} ({result['bytes']} bytes, {label}). Pre-edit backup: {backup_text}", "ok")
-        self._refresh_dashboard()
-        messagebox.showinfo("Saved", f"Save validated and written in its original format.\n\n{target}\n\n"
-                            f"Format: {label}\nSize: {result['bytes']} byte(s)\n\nPre-edit backup:\n{backup_text}", parent=self)
+        self._editor_task_active = True
+
+        def work():
+            local_meta = meta
+            if local_meta is None:
+                if target.exists() and target.is_file() and target.suffix.lower() != ".json":
+                    try:
+                        existing = save_codec.decode_file(target)
+                        local_meta = {key: existing[key] for key in ("format", "encoding", "had_nul", "label")}
+                    except (save_codec.SaveFormatError, OSError):
+                        local_meta = None
+                if local_meta is None:
+                    local_meta = save_codec.guess_meta(target, text)
+            result = save_edit.save_text_file(target, text, local_meta, backup_root=backup_root)
+            saved_text = None
+            if not result.get("unchanged"):
+                try:
+                    saved_text = save_edit.format_document(result["text"])
+                except JsonValidationError:
+                    saved_text = result["text"]
+            return result, saved_text
+
+        def done(result, error):
+            self._editor_task_active = False
+            if error is not None:
+                messagebox.showerror("Save rejected", f"Nothing was saved:\n\n{redact(error)}", parent=self)
+                self._update_editor_state()
+                return
+            save_result, saved_text = result
+            if save_result.get("unchanged"):
+                messagebox.showinfo("No changes", "The save data is the same as the file on disk. Nothing was written.", parent=self)
+                return
+            self.selected_file = target
+            self._save_meta = dict(save_result["meta"])
+            self.file_label.set(self._file_label_text(target))
+            current_text = self._editor_text()
+            if saved_text == text and current_text == text:
+                self.current_baseline = saved_text
+                self._editor_dirty = False
+                self._update_editor_state(skip_diff=True)
+            elif current_text == text:
+                self.json_text.delete("1.0", "end")
+                self.json_text.insert("1.0", saved_text)
+                self.json_text.edit_reset()
+                self.current_baseline = saved_text
+                self._editor_dirty = False
+                self._update_editor_state(refresh_tree=True, skip_diff=True)
+                if self._editor_mode == "graphical":
+                    self._refresh_graph_view(preserve_section=True)
+            else:
+                # Edits made while the save ran are kept and marked against the new file.
+                self.current_baseline = saved_text
+                self._editor_dirty = True
+                self._update_editor_state(refresh_tree=True)
+            backup_text = str(save_result["backup"]) if save_result.get("backup") else "none (new file)"
+            label = save_result["meta"].get("label") or (meta or {}).get("label") or "save"
+            self.log(f"Saved {target} ({save_result['bytes']} bytes, {label}). Pre-edit backup: {backup_text}", "ok")
+            self._refresh_dashboard()
+            messagebox.showinfo("Saved", f"Save validated and written in its original format.\n\n{target}\n\n"
+                                f"Format: {label}\nSize: {save_result['bytes']} byte(s)\n\nPre-edit backup:\n{backup_text}", parent=self)
+
+        self._run_task(work, done, f"Saving {target.name}\u2026")
 
     def validate_editor(self):
         ok, message, line, column = validate_json_text(self._editor_text())
@@ -2477,6 +2541,9 @@ class App(tk.Tk):
 
     def editor_open_download(self):
         """Open one editable save file from a cloud download in the built-in editor."""
+        if self._editor_task_active:
+            messagebox.showinfo("Please wait", "A save file operation is still running. Wait for it to finish.", parent=self)
+            return
         folder = self._pick_download_folder("Choose a cloud download folder")
         if not folder:
             return
@@ -2490,14 +2557,12 @@ class App(tk.Tk):
         for container in workspace.get("containers", []):
             for item in container.get("files", []):
                 path = Path(folder) / item["path"]
-                try:
-                    info = save_edit.read_save_file(path)
-                except Exception:
+                if not path.is_file():
                     continue
-                candidates.append((f"{container['name']} / {item['name']}   [{info['label']}]", path))
+                candidates.append((f"{container['name']} / {item['name']}", path))
         if not candidates:
             messagebox.showinfo("No editable save",
-                                "No editable file in this download could be decoded as a save or JSON file.", parent=self)
+                                "No editable file in this download was found on disk.", parent=self)
             return
         result = self._choose_dialog("Open a downloaded save",
                                      "Choose the save file to open in the built-in Save Editor:",
@@ -2507,9 +2572,15 @@ class App(tk.Tk):
         if not self._discard_if_dirty():
             return
         path = candidates[result["index"]][1]
-        if self._open_save_path(path):
-            self._set_editor_mode("graphical")
+
+        def opened(ok):
+            if not ok:
+                return
+            if self._editor_mode != "graphical":
+                self._set_editor_mode("graphical")
             self._show_page("editor")
+
+        self._open_save_path(path, on_opened=opened)
 
     def inspect_save_file_dialog(self):
         f = filedialog.askopenfilename(parent=self, title="Inspect a save file",
@@ -3313,6 +3384,9 @@ class App(tk.Tk):
             log_event(clean, name="xcse.gui")
 
     def _on_close(self):
+        if self._editor_task_active:
+            messagebox.showinfo("File operation running", "Wait for the current file operation to finish before closing.", parent=self)
+            return
         if self._editor_dirty and not messagebox.askyesno(
             "Unsaved changes", "The save editor has unsaved changes. Close XCSE and discard them?", parent=self
         ):

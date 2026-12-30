@@ -6,6 +6,7 @@ dropping one could destroy save data.
 """
 from __future__ import annotations
 
+import bisect
 import datetime
 import difflib
 import json
@@ -199,24 +200,102 @@ def replace_all(text: str, find: str, replacement: str, *, case_sensitive: bool 
     return result, count
 
 
+def _collect_changed_lines(old_lines: list[str], new_lines: list[str], b_offset: int,
+                           changed: set[int], depth: int = 0) -> None:
+    """Add changed new-line numbers for two line lists.
+
+    Common prefixes and suffixes are removed first. That makes normal edits
+    (one changed line or a small paste) very fast even in a multi-megabyte
+    save. Larger mixed regions use unique matching lines as anchors and fall
+    back to marking the remaining new lines changed when no safe anchor exists.
+    """
+    na, nb = len(old_lines), len(new_lines)
+    if not nb:
+        return
+    start = 0
+    limit = min(na, nb)
+    while start < limit and old_lines[start] == new_lines[start]:
+        start += 1
+    end_a, end_b = na, nb
+    while end_a > start and end_b > start and old_lines[end_a - 1] == new_lines[end_b - 1]:
+        end_a -= 1
+        end_b -= 1
+    if end_b <= start:
+        return
+    a_mid = old_lines[start:end_a]
+    b_mid = new_lines[start:end_b]
+    line_start = b_offset + start
+    if not a_mid:
+        changed.update(range(line_start + 1, line_start + 1 + len(b_mid)))
+        return
+    if depth <= 64 and len(a_mid) * len(b_mid) <= 250_000 and max(len(a_mid), len(b_mid)) <= 2000:
+        matcher = difflib.SequenceMatcher(a=a_mid, b=b_mid, autojunk=False)
+        for tag, _i1, _i2, j1, j2 in matcher.get_opcodes():
+            if tag != "equal":
+                changed.update(range(line_start + 1 + j1, line_start + 1 + j2))
+        return
+    a_counts: dict[str, int] = {}
+    for line in a_mid:
+        a_counts[line] = a_counts.get(line, 0) + 1
+    b_counts: dict[str, int] = {}
+    for line in b_mid:
+        b_counts[line] = b_counts.get(line, 0) + 1
+    a_unique = {line: i for i, line in enumerate(a_mid)
+                if a_counts[line] == 1 and b_counts.get(line) == 1}
+    pairs = [(a_unique[line], j) for j, line in enumerate(b_mid) if line in a_unique]
+    if pairs and depth <= 64:
+        tails: list[int] = []
+        tail_indices: list[int] = []
+        previous = [-1] * len(pairs)
+        for idx, (i, _j) in enumerate(pairs):
+            pos = bisect.bisect_left(tails, i)
+            if pos == len(tails):
+                tails.append(i)
+                tail_indices.append(idx)
+            else:
+                tails[pos] = i
+                tail_indices[pos] = idx
+            if pos:
+                previous[idx] = tail_indices[pos - 1]
+        anchors: list[tuple[int, int]] = []
+        idx = tail_indices[-1]
+        while idx != -1:
+            anchors.append(pairs[idx])
+            idx = previous[idx]
+        anchors.reverse()
+        prev_a = prev_b = 0
+        for ai, bi in anchors:
+            if ai > prev_a or bi > prev_b:
+                _collect_changed_lines(a_mid[prev_a:ai], b_mid[prev_b:bi],
+                                       b_offset + start + prev_b, changed, depth + 1)
+            prev_a, prev_b = ai + 1, bi + 1
+        if prev_a < len(a_mid) or prev_b < len(b_mid):
+            _collect_changed_lines(a_mid[prev_a:], b_mid[prev_b:],
+                                   b_offset + start + prev_b, changed, depth + 1)
+        return
+    changed.update(range(line_start + 1, line_start + 1 + len(b_mid)))
+
+
 def changed_line_numbers(old_text: str, new_text: str) -> set[int]:
     """Return 1-based line numbers in *new_text* that differ from *old_text*."""
+    if old_text == new_text:
+        return set()
     old_lines = old_text.splitlines()
     new_lines = new_text.splitlines()
-    matcher = difflib.SequenceMatcher(a=old_lines, b=new_lines, autojunk=False)
     changed: set[int] = set()
-    for tag, _i1, _i2, j1, j2 in matcher.get_opcodes():
-        if tag != "equal":
-            changed.update(range(j1 + 1, j2 + 1))
+    _collect_changed_lines(old_lines, new_lines, 0, changed)
     return changed
 
 
 def unified_text_diff(old_text: str, new_text: str, *, old_label: str = "original",
                       new_label: str = "modified", max_lines: int = 4000) -> str:
-    diff = list(difflib.unified_diff(old_text.splitlines(), new_text.splitlines(),
-                                     fromfile=old_label, tofile=new_label, lineterm=""))
-    if len(diff) > max_lines:
-        return "\n".join(diff[:max_lines] + [f"... diff truncated after {max_lines} lines ..."])
+    diff: list[str] = []
+    for line in difflib.unified_diff(old_text.splitlines(), new_text.splitlines(),
+                                     fromfile=old_label, tofile=new_label, lineterm=""):
+        diff.append(line)
+        if len(diff) >= max_lines:
+            diff.append(f"... diff truncated after {max_lines} lines ...")
+            break
     return "\n".join(diff)
 
 
@@ -248,7 +327,7 @@ def compare_texts(old_text: str, new_text: str) -> dict:
         old_lines = old_fmt.splitlines()
         new_lines = new_fmt.splitlines()
         added = removed = 0
-        matcher = difflib.SequenceMatcher(a=old_lines, b=new_lines, autojunk=False)
+        matcher = difflib.SequenceMatcher(a=old_lines, b=new_lines, autojunk=True)
         for tag, i1, i2, j1, j2 in matcher.get_opcodes():
             if tag in ("replace", "delete"):
                 removed += i2 - i1
