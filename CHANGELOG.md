@@ -3,12 +3,27 @@
 All notable changes to **XCSE - Xbox Cloud Save Editor** by **Dagger Development Team**.
 This project follows a simple version scheme. Copyright © 2026 Dagger Development Team.
 
-## [Unreleased]
+## [24.0.7] - 2026-12-30
 
 ### Removed
 
 - Removed built-in Schedule I save support and the Schedule I Xbox cloud preset.
   Ordinary JSON files still open in the built-in Save Editor.
+- Removed `xbox_save_editor/schedule_one.py`, `tests/test_schedule_one.py`, the Schedule I
+  editor forms, Save Tools discovery button, summary lines and cloud preset.
+
+### Changed
+
+- Version bumped to **24.0.7** in metadata, installer, spec, build scripts, source package,
+  docs and tests.
+- Updated Windows version resource to `24.0.7.0`.
+- `XCSE.spec` no longer includes `xbox_save_editor.schedule_one`.
+- Source package: `XCSE_v24.0.7_SOURCE.zip`.
+
+### Notes and limits
+
+- The Windows EXE and installer were **not** compiled in the Linux build environment.
+- The GUI was not opened in the Linux build environment (no Tkinter/display).
 
 ## [24.0.6] - 2026-12-30
 
@@ -334,4 +349,4 @@ module, hardened file handling, and set version 24.0.1 everywhere.
 
 ---
 
-© 2026 Dagger Development Team · XCSE - Xbox Cloud Save Editor · Version 24.0.6
+© 2026 Dagger Development Team · XCSE - Xbox Cloud Save Editor · Version 24.0.7

@@ -2,7 +2,7 @@
 
 Graphite background, Xbox-inspired green, aggressive red actions, metallic gold
 branding, a custom glitch emblem drawn on a canvas and the Dagger Development
-Team copyright. Version 24.0.6.
+Team copyright. Version 24.0.7.
 """
 from __future__ import annotations
 

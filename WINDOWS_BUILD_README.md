@@ -1,10 +1,10 @@
-# XCSE 24.0.6 — Windows EXE and Installer build guide
+# XCSE 24.0.7 — Windows EXE and Installer build guide
 
 This guide builds the Windows application folder (`dist\XCSE\XCSE.exe`) and the Windows
-installer (`Output\XCSE_v24.0.6_Setup.exe`) for **XCSE - Xbox Cloud Save Editor 24.0.6** by
+installer (`Output\XCSE_v24.0.7_Setup.exe`) for **XCSE - Xbox Cloud Save Editor 24.0.7** by
 **Dagger Development Team** (© 2026 Dagger Development Team).
 
-XCSE 24.0.6 includes the full graphical No Man's Sky save editor, its save decoder and
+XCSE 24.0.7 includes the full graphical No Man's Sky save editor, its save decoder and
 encoder, and an optional **NMSE** editor view for an installed NMSE copy. No NMSE or other
 third-party editor is required for the built-in editor.
 
@@ -33,7 +33,7 @@ all backend modules into `dist\XCSE`.
    - compiles `installer\XCSE.iss` and checks the output.
 4. Outputs:
    - `dist\XCSE\XCSE.exe` — portable app. Keep the whole `dist\XCSE` folder together.
-   - `Output\XCSE_v24.0.6_Setup.exe` — installer.
+   - `Output\XCSE_v24.0.7_Setup.exe` — installer.
    - `Output\XCSE-Setup.exe` — identical copy of the same installer.
 
 To build only the application folder, run `build_exe.bat`.
@@ -46,9 +46,9 @@ Install Inno Setup 6 and run it again.
 
 `installer\XCSE.iss` (Inno Setup 6) sets:
 
-- Name `XCSE - Xbox Cloud Save Editor`, version `24.0.6`, publisher `Dagger Development Team`,
+- Name `XCSE - Xbox Cloud Save Editor`, version `24.0.7`, publisher `Dagger Development Team`,
   copyright `© 2026 Dagger Development Team` (also in the setup file version resource
-  `24.0.6.0`);
+  `24.0.7.0`);
 - install folder `{autopf}\XCSE`; x64 mode; minimum Windows 10; admin install;
 - GPL-3.0 license page;
 - Start menu group **XCSE** with the app, the user guide and an uninstall shortcut;
@@ -75,19 +75,19 @@ user; it is not removed by the uninstaller.
   `assets\xcse.ico`, `assets\xcse_logo.png`, `title_metadata.json` and template; icon
   `assets\xcse.ico`; version resource `version_info.txt`; UPX off.
 - `version_info.txt` — Windows file properties: CompanyName `Dagger Development Team`,
-  ProductName `XCSE - Xbox Cloud Save Editor`, FileVersion `24.0.6.0`, ProductVersion
-  `24.0.6`, LegalCopyright `© 2026 Dagger Development Team`, OriginalFilename `XCSE.exe`.
+  ProductName `XCSE - Xbox Cloud Save Editor`, FileVersion `24.0.7.0`, ProductVersion
+  `24.0.7`, LegalCopyright `© 2026 Dagger Development Team`, OriginalFilename `XCSE.exe`.
 - `assets\xcse.ico` — custom glitch emblem with 16, 32, 48, 64 and 256 px images
   (regenerate with `py tools\make_icon.py`).
 
 ## Check the build on Windows
 
 1. Start `dist\XCSE\XCSE.exe` from a PC **without** Python installed (or from a folder where
-   `py` is not on PATH). The window must open and show `XCSE - Xbox Cloud Save Editor 24.0.6`
-   with the `VERSION 24.0.6` badge.
-2. Open **ABOUT** and check version 24.0.6, publisher and copyright.
+   `py` is not on PATH). The window must open and show `XCSE - Xbox Cloud Save Editor 24.0.7`
+   with the `VERSION 24.0.7` badge.
+2. Open **ABOUT** and check version 24.0.7, publisher and copyright.
 3. Right-click `XCSE.exe` → Properties → Details: check product name, file version
-   `24.0.6.0`, copyright.
+   `24.0.7.0`, copyright.
 4. Open **Save Editor** and check the **GRAPHICAL** and **RAW JSON** views, the section list
    and **All values**. Open a copied `.hg` or downloaded editable save, make a small change,
    click **APPLY CHANGES**, then **SAVE**. Confirm that a timestamped backup is created under
@@ -98,7 +98,7 @@ user; it is not removed by the uninstaller.
    MODIFIED**, **3. IMPORT EDITED SAVES** and **OPEN NMSE FOLDER**. Use an installed NMSE
    copy and a disposable download. **The NMSE view was not run with real NMSE during
    preparation.**
-6. Run `Output\XCSE_v24.0.6_Setup.exe`; install with the default options; check the Start
+6. Run `Output\XCSE_v24.0.7_Setup.exe`; install with the default options; check the Start
    menu entries, the optional desktop shortcut, the uninstaller, and that the app starts from
    the Start menu.
 7. Run `py -m unittest discover -s tests -t . -v` (the GUI smoke tests run when Tkinter and a
@@ -106,8 +106,8 @@ user; it is not removed by the uninstaller.
 
 ## Current release limitation
 
-The source snapshot for 24.0.6 was prepared and tested on Linux. **`XCSE.exe` and
-`XCSE_v24.0.6_Setup.exe` were not compiled there** (PyInstaller cannot cross-compile for
+The source snapshot for 24.0.7 was prepared and tested on Linux. **`XCSE.exe` and
+`XCSE_v24.0.7_Setup.exe` were not compiled there** (PyInstaller cannot cross-compile for
 Windows, and Inno Setup needs Windows). The files above are the complete build inputs; run
 this guide on Windows to produce the binaries. See `TESTING_REPORT.md`.
 
@@ -124,4 +124,4 @@ this guide on Windows to produce the binaries. See `TESTING_REPORT.md`.
 
 ---
 
-XCSE - Xbox Cloud Save Editor · Version 24.0.6 · © 2026 Dagger Development Team
+XCSE - Xbox Cloud Save Editor · Version 24.0.7 · © 2026 Dagger Development Team

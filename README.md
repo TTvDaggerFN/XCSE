@@ -1,9 +1,9 @@
 # XCSE - Xbox Cloud Save Editor
 
-**Version 24.0.6** · Publisher: **Dagger Development Team** · Copyright **© 2026 Dagger Development Team**
+**Version 24.0.7** · Publisher: **Dagger Development Team** · Copyright **© 2026 Dagger Development Team**
 
 Back up, inspect, edit and transfer Xbox saves from a Windows PC, with a focus on
-*No Man's Sky*. XCSE 24.0.6 includes a full graphical No Man's Sky save editor in the
+*No Man's Sky*. XCSE 24.0.7 includes a full graphical No Man's Sky save editor in the
 **Save Editor** tab with its own save decoder and encoder, Tazmd Corvette Optimizer ship
 file export/import, and an optional **NMSE** editor view for an installed NMSE copy. No NMSE or
 other third-party editor is needed for the built-in editor. XCSE keeps a SHA-256 verified
@@ -33,7 +33,7 @@ backup before it changes or restores a save.
 11. [Tested and not tested](#tested-and-not-tested)
 12. [Project layout](#project-layout)
 13. [Credits and license](#credits-and-license)
-14. [Version 24.0.6](#version-2406)
+14. [Version 24.0.7](#version-2406)
 
 ---
 
@@ -51,7 +51,7 @@ backup before it changes or restores a save.
 
 ### Option A - Installer (after you build it on Windows)
 
-1. Run `Output\XCSE_v24.0.6_Setup.exe` (an identical copy is also written as `Output\XCSE-Setup.exe`).
+1. Run `Output\XCSE_v24.0.7_Setup.exe` (an identical copy is also written as `Output\XCSE-Setup.exe`).
 2. Choose the install folder. The installer offers a **desktop shortcut** (optional) and adds
    **Start menu → XCSE** entries for the app, the user guide and the uninstaller.
 3. Start **XCSE - Xbox Cloud Save Editor** from the Start menu or desktop.
@@ -77,13 +77,13 @@ No third-party Python packages are needed to run XCSE. Tests use only the standa
 > Linux environment used to prepare this release. The build scripts, spec, icon and version
 > metadata are complete and tested for consistency; run `build_windows_installer.bat` on
 > Windows 10/11 to produce the real `dist\XCSE\XCSE.exe` and
-> `Output\XCSE_v24.0.6_Setup.exe`. See [Windows EXE and installer](#windows-exe-and-installer)
+> `Output\XCSE_v24.0.7_Setup.exe`. See [Windows EXE and installer](#windows-exe-and-installer)
 > and [TESTING_REPORT.md](TESTING_REPORT.md).
 
 ## Dashboard
 
 The window header shows the custom glitch emblem with a short animated glitch effect, the
-version badge **VERSION 24.0.6**, the cloud status badge and the publisher/copyright line.
+version badge **VERSION 24.0.7**, the cloud status badge and the publisher/copyright line.
 The left sidebar has six pages with custom icons and hover states:
 
 **Dashboard · Save Library · Save Editor · Xbox Cloud Sync · Save Tools · Settlement Recovery**
@@ -460,7 +460,7 @@ Build on **Windows 10/11 x64** with Python 3.10+ (with Tcl/Tk) and
 
 ```bat
 build_exe.bat                 :: PyInstaller → dist\XCSE\XCSE.exe (one-folder app)
-build_windows_installer.bat   :: PyInstaller + Inno Setup → Output\XCSE_v24.0.6_Setup.exe
+build_windows_installer.bat   :: PyInstaller + Inno Setup → Output\XCSE_v24.0.7_Setup.exe
 ```
 
 - Entry point: `run_xcse.py` (absolute imports; the frozen app starts here). Do not use
@@ -474,7 +474,7 @@ build_windows_installer.bat   :: PyInstaller + Inno Setup → Output\XCSE_v24.0.
   Start menu shortcuts, uninstaller with display icon; bundles `dist\XCSE\*` plus
   `README.md`, `CHANGELOG.md`, `TESTING_REPORT.md`, the GPL-3.0 license text and the
   MBINCompiler mapping notices in `docs\`).
-- Outputs: `dist\XCSE\XCSE.exe` and `Output\XCSE_v24.0.6_Setup.exe` (the batch also copies
+- Outputs: `dist\XCSE\XCSE.exe` and `Output\XCSE_v24.0.7_Setup.exe` (the batch also copies
   it to `Output\XCSE-Setup.exe`).
 - The built app carries Python, Tkinter and the standard library; end users need no Python
   install. The Xbox app and a signed-in account are still needed for cloud features.
@@ -495,7 +495,7 @@ Full results and limitations: [TESTING_REPORT.md](TESTING_REPORT.md).
 | Cloud download / upload | Tested only against a simulated in-memory server (conflict, lock, before/after backup, read-back, restore). **Not tested against live Xbox services.** |
 | Save Tools: inspect save, validate JSON, diagnostics scan | Automated tests passed with synthetic files. |
 | Settlement diagnostics and repair | Automated tests passed with synthetic saves that follow the MBINCompiler structure. **No actual decoded save from a game was available.** The in-game cause of the message is not documented. |
-| Windows `XCSE.exe` and `XCSE_v24.0.6_Setup.exe` | **Not built in this environment** (Linux, no Windows toolchain, no Wine or Inno Setup). Build them on Windows with the scripts above. |
+| Windows `XCSE.exe` and `XCSE_v24.0.7_Setup.exe` | **Not built in this environment** (Linux, no Windows toolchain, no Wine or Inno Setup). Build them on Windows with the scripts above. |
 | Visual appearance of the GUI | Not viewed (no display/Tkinter here). The interface code passes compilation and import checks; review the look on Windows. |
 
 ## Project layout
@@ -554,9 +554,12 @@ py -m unittest discover -s tests -t . -v
   endorsement by Microsoft or Hello Games. "Xbox", "Xbox Cloud Save Editor" usage and
   "No Man's Sky" are used descriptively; all trademarks belong to their owners.
 
-## Version 24.0.6
+## Version 24.0.7
 
-This release adds **Tazmd NMS Corvette Optimizer** ship file export and import to the
+This release removes built-in **Schedule I** save support and the Schedule I Xbox Cloud
+Sync preset. Ordinary JSON files still open in the built-in Save Editor.
+
+Version 24.0.6 added **Tazmd NMS Corvette Optimizer** ship file export and import to the
 built-in Save Editor. In **Starships**, **EXPORT SHIP FILE…** writes `.nmscorv`, `.nmsship`
 and `.so` files and **IMPORT SHIP FILE…** reads those files plus Objects JSON. Imports
 preserve the target base `UserData`, `BaseType`, position and other base fields, and stay
@@ -572,8 +575,8 @@ badge, About dialog, `xbox_save_editor/__init__.py`, `pyproject.toml`, `version_
 `installer/XCSE.iss`, `XCSE.spec`, the build scripts, `README.md`, `CHANGELOG.md` and
 `TESTING_REPORT.md` — checked by `tests/test_release_metadata.py`.
 
-See [CHANGELOG.md](CHANGELOG.md) for the full 24.0.6 change list.
+See [CHANGELOG.md](CHANGELOG.md) for the full 24.0.7 change list.
 
 ---
 
-© 2026 Dagger Development Team · XCSE - Xbox Cloud Save Editor · Version 24.0.6
+© 2026 Dagger Development Team · XCSE - Xbox Cloud Save Editor · Version 24.0.7

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "xcse"
-version = "24.0.6"
+version = "24.0.7"
 description = "XCSE - Xbox Cloud Save Editor: save library, full graphical No Man's Sky save editor, cloud sync and Settlement Repair for Xbox."
 readme = "README.md"
 requires-python = ">=3.10"

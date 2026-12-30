@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec for XCSE - Xbox Cloud Save Editor 24.0.6.
+"""PyInstaller spec for XCSE - Xbox Cloud Save Editor 24.0.7.
 
 Build on Windows 10/11 x64 with:
     py -m PyInstaller --noconfirm --clean XCSE.spec

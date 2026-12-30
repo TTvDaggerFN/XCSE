@@ -3,7 +3,7 @@ setlocal
 cd /d "%~dp0"
 
 echo ==========================================
-echo   XCSE - Xbox Cloud Save Editor 24.0.6
+echo   XCSE - Xbox Cloud Save Editor 24.0.7
 echo   Portable EXE builder (PyInstaller)
 echo ==========================================
 echo.
