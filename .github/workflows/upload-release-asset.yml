@@ -1,0 +1,23 @@
+name: Upload 24.0.7 source asset
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download and verify source archive
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 5 --retry-delay 3 --max-time 180 "https://4e8c9c1ea81b2d44-15-204-163-166.serveousercontent.com/XCSE_v24.0.7_SOURCE.zip" -o /tmp/XCSE_v24.0.7_SOURCE.zip
+          echo "f508c8af641bcfddf606e22a64d666b153b49235b272cf19491daf8adb7dc98a  /tmp/XCSE_v24.0.7_SOURCE.zip" | sha256sum -c -
+      - name: Upload asset to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release upload v24.0.7 /tmp/XCSE_v24.0.7_SOURCE.zip --repo TTvDaggerFN/XCSE --clobber
