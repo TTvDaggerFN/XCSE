@@ -2,7 +2,7 @@
 
 Graphite background, Xbox-inspired green, aggressive red actions, metallic gold
 branding, a custom glitch emblem drawn on a canvas and the Dagger Development
-Team copyright. Version 24.0.5.
+Team copyright. Version 24.0.6.
 """
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from . import (APP_COPYRIGHT, APP_NAME, APP_PUBLISHER, APP_SHORT_NAME, APP_TAGLINE,
                APP_VERSION)
+from . import corvette_optimizer
 from . import save_editor as save_edit
 from .app_logging import get_logger, log_event, redact
 from .cloud_sync import (describe_error, inspect_cloud_backend, sync_checklist, validate_target)
@@ -1307,6 +1308,8 @@ class App(tk.Tk):
             self._graph_record_box = self._add_form_combo(
                 "Record:", [item["label"] for item in records], self._graph_record_index,
                 self._on_record_change)
+            if section_id == "starships" and getattr(self, "_graph_game", "") == "nms":
+                self._add_ship_file_controls()
             record = records[self._graph_record_index]
             value = record["value"]
             if not isinstance(value, dict):
@@ -1321,6 +1324,126 @@ class App(tk.Tk):
             self._add_graph_fields(specs)
             return
         self._add_graph_note("This section is not available for this save.")
+
+    def _add_ship_file_controls(self):
+        box = tk.Frame(self.graph_form, bg=PANEL2, highlightthickness=1, highlightbackground=LINE)
+        box.pack(fill="x", padx=12, pady=(4, 6))
+        tk.Label(box, text="TAZMD NMS CORVETTE OPTIMIZER SHIP FILES", bg=PANEL2, fg=GOLD,
+                 font=_font(8, True), anchor="w").pack(fill="x", padx=8, pady=(6, 0))
+        tk.Label(box, text=("EXPORT writes the selected ship as .nmscorv, .nmsship or .so. IMPORT reads .nmscorv, "
+                            ".nmsship, .so or Objects JSON into the selected slot. Imports stay in the editor "
+                            "until you click SAVE."),
+                 bg=PANEL2, fg=MUTED, font=_font(8), justify="left", wraplength=820, anchor="w").pack(
+                     fill="x", padx=8, pady=(2, 4))
+        row = tk.Frame(box, bg=PANEL2)
+        row.pack(fill="x", padx=8, pady=(0, 6))
+        self._button(row, "EXPORT SHIP FILE\u2026", self.export_ship_file, tone="success", padx=10, pady=5,
+                     font_size=8).pack(side="left", padx=(0, 6))
+        self._button(row, "IMPORT SHIP FILE\u2026", self.import_ship_file, tone="gold", padx=10, pady=5,
+                     font_size=8).pack(side="left")
+
+    def _corvette_root_slot(self, title):
+        try:
+            root = self._editor_root()
+        except JsonValidationError as exc:
+            messagebox.showerror(title, f"Fix the JSON first:\n\n{exc}", parent=self)
+            return None, None, None
+        if getattr(self, "_graph_game", "") != "nms":
+            messagebox.showinfo(title, "Open a No Man's Sky save to use Tazmd Corvette Optimizer ship files.", parent=self)
+            return None, None, None
+        slots = corvette_optimizer.ship_slots(root)
+        index = self._graph_record_index
+        if index < 0 or index >= len(slots):
+            messagebox.showinfo(title, "Select a ship slot in the Starships section first.", parent=self)
+            return None, None, None
+        return root, index, slots[index]
+
+    def export_ship_file(self):
+        root, index, slot = self._corvette_root_slot("Export ship")
+        if root is None:
+            return
+        if not slot.get("has_ship"):
+            messagebox.showinfo("Export ship", "This ship slot is empty. Select a ship with a ShipOwnership record.", parent=self)
+            return
+        default_name = corvette_optimizer.safe_file_name(slot.get("name") or "Corvette")
+        initial_dir = self.settings.get("last_ship_dir") or self.settings.get("last_json_dir", self.settings["backup_dir"])
+        path = filedialog.asksaveasfilename(
+            parent=self, title="Export ship for Tazmd Corvette Optimizer", initialfile=default_name,
+            initialdir=initial_dir, defaultextension=".nmscorv",
+            filetypes=[("Corvette Optimizer .nmscorv", "*.nmscorv"),
+                       ("Corvette Optimizer .nmsship package", "*.nmsship"),
+                       ("Ship Ownership .so", "*.so")])
+        if not path:
+            return
+        target = Path(path)
+        if not target.suffix:
+            target = target.with_suffix(".nmscorv")
+        selected = getattr(self, "selected_file", None)
+        if selected:
+            try:
+                if target.resolve() == Path(selected).resolve():
+                    messagebox.showerror("Cannot export ship", "Choose a different file name. "
+                                         "The ship export cannot replace the open save file.", parent=self)
+                    return
+            except OSError:
+                pass
+        try:
+            result = corvette_optimizer.export_ship(root, index, target)
+        except (corvette_optimizer.CorvetteError, OSError, JsonValidationError) as exc:
+            messagebox.showerror("Cannot export ship", str(exc), parent=self)
+            return
+        self.settings["last_ship_dir"] = str(target.parent)
+        save_settings(self.settings)
+        format_label = {"nmscorv": ".nmscorv (Ship + Corvette build)", "nmsship": ".nmsship package",
+                        "so": ".so (Ship Ownership only)"}.get(result["format"], result["format"])
+        msg = (f"Exported ship slot {result['ship_slot']} ({result['ship_name'] or 'unnamed'}) "
+               f"as {format_label}: {target}")
+        if result.get("unchanged"):
+            msg += " The existing file already had the same data (no write)."
+        if result.get("backup"):
+            msg += f" Backup of the previous file: {result['backup']}."
+        self.log(msg, "ok")
+        messagebox.showinfo("Ship exported", msg, parent=self)
+
+    def import_ship_file(self):
+        root, index, slot = self._corvette_root_slot("Import ship")
+        if root is None:
+            return
+        initial_dir = self.settings.get("last_ship_dir") or self.settings.get("last_json_dir", self.settings["backup_dir"])
+        path = filedialog.askopenfilename(
+            parent=self, title="Import a ship into the selected Starships slot", initialdir=initial_dir,
+            filetypes=[("Tazmd Corvette Optimizer ship files", "*.nmscorv *.nmsship *.so *.json *.txt"),
+                       ("All files", "*.*")])
+        if not path:
+            return
+        try:
+            updated, info = corvette_optimizer.import_ship_file(root, index, Path(path))
+        except (corvette_optimizer.CorvetteError, OSError, JsonValidationError) as exc:
+            messagebox.showerror("Cannot import ship", str(exc), parent=self)
+            return
+        self.settings["last_ship_dir"] = str(Path(path).parent)
+        save_settings(self.settings)
+        if updated == root:
+            messagebox.showinfo("Ship imported", "The selected ship already matches this file. No change was made.", parent=self)
+            return
+        format_labels = {"nmscorv": ".nmscorv", "nmsship": ".nmsship", "so": ".so Ship Ownership",
+                         "objects": "Objects JSON", "full_base": "base Objects JSON"}
+        details = []
+        if info.get("objects_replaced"):
+            details.append(f"{info.get('object_count')} build object(s) replaced")
+        if info.get("ownership_replaced"):
+            details.append("ship ownership replaced")
+        if info.get("base_name_updated"):
+            details.append("base name updated")
+        detail_text = "; ".join(details) if details else "no changes"
+        msg = (f"Imported {format_labels.get(info.get('format'), info.get('format') or 'ship file')} "
+               f"into ship slot {info.get('ship_slot')} ({info.get('ship_name') or 'unnamed'}): "
+               f"{detail_text}. Unsaved: click SAVE to write the save file with a backup.")
+        self._graph_record_index = index
+        self._commit_graphical_document(updated, msg)
+        if info.get("warnings"):
+            msg += "\n\n" + "\n".join(info["warnings"])
+        messagebox.showinfo("Ship imported", msg, parent=self)
 
     def _on_record_change(self, _event=None):
         if hasattr(self, "_graph_record_box") and self._graph_record_box.current() >= 0:
@@ -3192,7 +3315,8 @@ class App(tk.Tk):
             "Save Library: local Xbox save discovery, SHA-256 backups, verification and safe restore.\n"
             "Save Editor: full graphical No Man's Sky and Schedule I save editor with raw JSON fallback, optional NMSE "
             "editor hand-off, built-in save decoder and encoder, validation, tree view, search and replace, undo/redo, "
-            "comparison and backups.\n"
+            "comparison and backups. Starships: Tazmd NMS Corvette Optimizer ship file export/import "
+            "(.nmscorv, .nmsship, .so).\n"
             "Schedule I saves: local SaveGame_1 to SaveGame_5 JSON files, built-in Money, Rank, Time, Game, Metadata "
             "and player-cash forms, plus All values and RAW JSON.\n"
             "Save Tools: inspect encoded saves, open Schedule I saves, validate JSON and scan decoded saves.\n"

@@ -1,13 +1,14 @@
 # XCSE - Xbox Cloud Save Editor
 
-**Version 24.0.5** · Publisher: **Dagger Development Team** · Copyright **© 2026 Dagger Development Team**
+**Version 24.0.6** · Publisher: **Dagger Development Team** · Copyright **© 2026 Dagger Development Team**
 
 Back up, inspect, edit and transfer Xbox saves from a Windows PC, with a focus on
-*No Man's Sky* and built-in support for **Schedule I**. XCSE 24.0.5 includes a full
+*No Man's Sky* and built-in support for **Schedule I**. XCSE 24.0.6 includes a full
 graphical No Man's Sky save editor in the **Save Editor** tab with its own save decoder and
-encoder, built-in Schedule I JSON save forms, and an optional **NMSE** editor view for an
-installed NMSE copy. No NMSE or other third-party editor is needed for the built-in editor.
-XCSE keeps a SHA-256 verified backup before it changes or restores a save.
+encoder, built-in Schedule I JSON save forms, Tazmd Corvette Optimizer ship file
+export/import, and an optional **NMSE** editor view for an installed NMSE copy. No NMSE or
+other third-party editor is needed for the built-in editor. XCSE keeps a SHA-256 verified
+backup before it changes or restores a save.
 
 ![XCSE logo](assets/xcse_logo.png)
 
@@ -33,7 +34,7 @@ XCSE keeps a SHA-256 verified backup before it changes or restores a save.
 11. [Tested and not tested](#tested-and-not-tested)
 12. [Project layout](#project-layout)
 13. [Credits and license](#credits-and-license)
-14. [Version 24.0.5](#version-2405)
+14. [Version 24.0.6](#version-2406)
 
 ---
 
@@ -46,12 +47,13 @@ XCSE keeps a SHA-256 verified backup before it changes or restores a save.
 | Xbox cloud features | Windows 10/11 x64, the **Xbox app** installed and signed in to the account that owns the save, and an internet connection. |
 | No Man's Sky save editing | **Built in** to the Save Editor tab. Optional **NMSE** editor view can detect, launch and exchange saves with an installed NMSE copy. No NMSE, MBINCompiler install or other third-party editor is needed for the built-in editor. |
 | Schedule I save editing | **Built in** to the Save Editor tab for local PC saves (`SaveGame_1` to `SaveGame_5`) and any Schedule I JSON file. No third-party editor is needed. |
+| Corvette ship files | **Built in** to the Save Editor **Starships** section for `.nmscorv`, `.nmsship`, `.so` and Objects JSON files. The Tazmd Corvette Optimizer app is not bundled. |
 
 ## Install and start
 
 ### Option A - Installer (after you build it on Windows)
 
-1. Run `Output\XCSE_v24.0.5_Setup.exe` (an identical copy is also written as `Output\XCSE-Setup.exe`).
+1. Run `Output\XCSE_v24.0.6_Setup.exe` (an identical copy is also written as `Output\XCSE-Setup.exe`).
 2. Choose the install folder. The installer offers a **desktop shortcut** (optional) and adds
    **Start menu → XCSE** entries for the app, the user guide and the uninstaller.
 3. Start **XCSE - Xbox Cloud Save Editor** from the Start menu or desktop.
@@ -77,13 +79,13 @@ No third-party Python packages are needed to run XCSE. Tests use only the standa
 > Linux environment used to prepare this release. The build scripts, spec, icon and version
 > metadata are complete and tested for consistency; run `build_windows_installer.bat` on
 > Windows 10/11 to produce the real `dist\XCSE\XCSE.exe` and
-> `Output\XCSE_v24.0.5_Setup.exe`. See [Windows EXE and installer](#windows-exe-and-installer)
+> `Output\XCSE_v24.0.6_Setup.exe`. See [Windows EXE and installer](#windows-exe-and-installer)
 > and [TESTING_REPORT.md](TESTING_REPORT.md).
 
 ## Dashboard
 
 The window header shows the custom glitch emblem with a short animated glitch effect, the
-version badge **VERSION 24.0.5**, the cloud status badge and the publisher/copyright line.
+version badge **VERSION 24.0.6**, the cloud status badge and the publisher/copyright line.
 The left sidebar has six pages with custom icons and hover states:
 
 **Dashboard · Save Library · Save Editor · Xbox Cloud Sync · Save Tools · Settlement Recovery**
@@ -163,6 +165,44 @@ Click **GRAPHICAL** to work with forms instead of raw text:
 - **APPLY CHANGES** applies the form edits to the editor workspace. It does not write the
   file. The field types are checked first; invalid values are refused. **UNDO** and **REDO**
   step through graphical changes. Click **SAVE** to write the file.
+
+### Tazmd NMS Corvette Optimizer ship files
+
+The **Starships** graphical section includes **EXPORT SHIP FILE…** and **IMPORT SHIP
+FILE…** for the files used by TAZmd's public **Tazmd NMS Corvette Optimizer** (version
+2.1.1). XCSE handles these formats natively in Python; it does not bundle, redistribute or
+start the Windows Optimizer app.
+
+- Select a ship slot in **Starships**, then click **EXPORT SHIP FILE…**.
+  - `.nmscorv` writes one JSON file with `Ship`, `Base` (the Corvette build `Objects`),
+    `CharacterCustomisationData` and `UsesLegacyColours`.
+  - `.nmsship` writes a ZIP package with `objects.json`, `so.json` and `ccd.json`.
+  - `.so` writes ship ownership only.
+  - `.nmscorv` and `.nmsship` need a matching `PlayerShipBase` Corvette build (`UserData`
+    equals the ship slot index) and refuse other ships. `.so` works for any ship slot with
+    a ShipOwnership record.
+  - Export uses the Optimizer readable field names (`ObjectID`, `Position`, `Resource`,
+    `Inventory`, `FA8` and so on). An existing target is backed up next to the export
+    file before it is replaced atomically. An export with the same data as the existing
+    target is not rewritten.
+- Click **IMPORT SHIP FILE…** to read a `.nmscorv`, `.nmsship`, `.so` or Objects JSON file
+  (`.json`/`.txt` with an objects array or a full base) into the selected ship slot.
+  - `.nmscorv` and `.nmsship` replace the Corvette build `Objects` and the ShipOwnership
+    record; `.so` replaces ship ownership only and keeps the current ship name; an
+    objects array replaces the build objects only.
+  - The import preserves the target base `UserData`, `BaseType`, position and other base
+    fields, and keeps the selected slot index. A name of `Default` uses the file name stem.
+  - Imports stay in the editor as unsaved changes: review them, use **UNDO** to cancel,
+    or click **SAVE** to write the save file with the normal timestamped backup.
+- Both key styles are handled: raw game keys and readable MBINCompiler keys in the open
+  save are converted to Optimizer names on export and back again on import. Unknown
+  fields are kept. Ship files are limited to 256 MB; malformed JSON, missing ZIP entries,
+  non-object array items and missing Corvette bases are refused with a clear error.
+
+> **Not validated with the Windows Optimizer or in game:** the file layout and key maps
+> were taken from the public Optimizer 2.1.1 release and checked with synthetic saves and
+> files. Real Optimizer files and a real Corvette save were not available to test in this
+> environment. Keep backups and test on a disposable save first.
 
 ### Raw JSON view
 
@@ -468,7 +508,7 @@ Build on **Windows 10/11 x64** with Python 3.10+ (with Tcl/Tk) and
 
 ```bat
 build_exe.bat                 :: PyInstaller → dist\XCSE\XCSE.exe (one-folder app)
-build_windows_installer.bat   :: PyInstaller + Inno Setup → Output\XCSE_v24.0.5_Setup.exe
+build_windows_installer.bat   :: PyInstaller + Inno Setup → Output\XCSE_v24.0.6_Setup.exe
 ```
 
 - Entry point: `run_xcse.py` (absolute imports; the frozen app starts here). Do not use
@@ -482,7 +522,7 @@ build_windows_installer.bat   :: PyInstaller + Inno Setup → Output\XCSE_v24.0.
   Start menu shortcuts, uninstaller with display icon; bundles `dist\XCSE\*` plus
   `README.md`, `CHANGELOG.md`, `TESTING_REPORT.md`, the GPL-3.0 license text and the
   MBINCompiler mapping notices in `docs\`).
-- Outputs: `dist\XCSE\XCSE.exe` and `Output\XCSE_v24.0.5_Setup.exe` (the batch also copies
+- Outputs: `dist\XCSE\XCSE.exe` and `Output\XCSE_v24.0.6_Setup.exe` (the batch also copies
   it to `Output\XCSE-Setup.exe`).
 - The built app carries Python, Tkinter and the standard library; end users need no Python
   install. The Xbox app and a signed-in account are still needed for cloud features.
@@ -499,11 +539,12 @@ Full results and limitations: [TESTING_REPORT.md](TESTING_REPORT.md).
 | Save Library: discovery, backups, SHA-256 verify, restore, rollback, recovery | Automated tests passed on Linux with disposable folders; real `%LOCALAPPDATA%\Packages` scanning not exercised on Windows. |
 | Built-in save decoder/encoder: LZ4 blocks, HGSAVEV2, NMS LZ4 stream, raw LZ4, plain/JSON | Automated tests passed with synthetic saves and round-trips for every format, including a 600 KB multi-chunk payload and Latin-1 text. LZ4 was cross-checked against the `lz4` Python package during development; the released code uses only its own pure-Python LZ4 implementation. **No real game save was available to decode here.** |
 | Schedule I local discovery and JSON forms | Automated tests passed with temporary `SaveGame_N` folders and synthetic Schedule I JSON files (Money, Rank, Time, Game, Metadata, player inventory cash in string and object form, other data types, save with backup). Layout and field names were checked against public Schedule I save files. **Not tested with a real save in game and not tested with Xbox cloud Schedule I containers.** |
+| Tazmd Corvette Optimizer ship files | Automated tests passed with synthetic saves and Optimizer files built from the public 2.1.1 format. The Windows Optimizer app, a real Corvette ship file and the GUI ship buttons were **not** tested here. |
 | Save Editor: graphical sections, currency handling, All values tree, raw JSON, strict validation, duplicate keys, formatting, find/replace, diff, save with backup and rollback | Automated tests passed for the editor model, node operations, section discovery, currency conversion and save/read-back for all five formats. The Tkinter window itself was **not** opened in this environment (Tkinter and a display were not available); it was checked by compilation, imports and static option tests. |
 | Cloud download / upload | Tested only against a simulated in-memory server (conflict, lock, before/after backup, read-back, restore). **Not tested against live Xbox services.** |
 | Save Tools: inspect save, validate JSON, diagnostics scan | Automated tests passed with synthetic files. |
 | Settlement diagnostics and repair | Automated tests passed with synthetic saves that follow the MBINCompiler structure. **No actual decoded save from a game was available.** The in-game cause of the message is not documented. |
-| Windows `XCSE.exe` and `XCSE_v24.0.5_Setup.exe` | **Not built in this environment** (Linux, no Windows toolchain, no Wine or Inno Setup). Build them on Windows with the scripts above. |
+| Windows `XCSE.exe` and `XCSE_v24.0.6_Setup.exe` | **Not built in this environment** (Linux, no Windows toolchain, no Wine or Inno Setup). Build them on Windows with the scripts above. |
 | Visual appearance of the GUI | Not viewed (no display/Tkinter here). The interface code passes compilation and import checks; review the look on Windows. |
 
 ## Project layout
@@ -512,6 +553,7 @@ Full results and limitations: [TESTING_REPORT.md](TESTING_REPORT.md).
 xbox_save_editor/            application (GUI, core, Save Editor model, JSON editor, cloud status, logging)
   save_editor.py             graphical save model: sections, fields, tree operations, backup save
   schedule_one.py            Schedule I save support: local slot discovery, detection, forms, summary
+  corvette_optimizer.py      Tazmd Corvette Optimizer ship file export/import (.nmscorv, .nmsship, .so)
   nms_cloud/                 Xbox cloud backend (adapted from Save Garage), codec, diagnostics, settlements
     save_codec.py            pure-Python LZ4, HGSAVEV2 / NMS LZ4 / raw LZ4 / plain / JSON decoder and encoder
     settlements.py           settlement inspection, preview, guarded repair, backup compare/restore
@@ -547,6 +589,10 @@ py -m unittest discover -s tests -t . -v
   field names. See `xbox_save_editor/data/NOTICE.txt` and `LICENSE-LGPL-3.0.txt`. MBINCompiler
   type definitions were also used as a reference for settlement field names. No game
   binaries or save files are included.
+- **Tazmd NMS Corvette Optimizer** by TAZmd is a separate project. XCSE reads and writes
+  its `.nmscorv`, `.nmsship` and `.so` ship files natively and does not bundle,
+  redistribute or launch the Optimizer app. Key maps and file layout follow the public
+  2.1.1 release.
 - **NMSE** (No Man's Sky Save Editor) by vectorcmdr and contributors is a separate AGPL-3.0
   project. It is **optional and not bundled or redistributed** by XCSE. The built-in Save
   Editor uses XCSE's own decoder, encoder and interface. The optional NMSE editor view can
@@ -558,28 +604,31 @@ py -m unittest discover -s tests -t . -v
   endorsement by Microsoft or Hello Games. "Xbox", "Xbox Cloud Save Editor" usage and
   "No Man's Sky" are used descriptively; all trademarks belong to their owners.
 
-## Version 24.0.5
+## Version 24.0.6
 
-This release adds built-in **Schedule I** support to the Save Editor (local
+This release adds **Tazmd NMS Corvette Optimizer** ship file export and import to the
+built-in Save Editor. In **Starships**, **EXPORT SHIP FILE…** writes `.nmscorv`, `.nmsship`
+and `.so` files and **IMPORT SHIP FILE…** reads those files plus Objects JSON. Imports
+preserve the target base `UserData`, `BaseType`, position and other base fields, and stay
+in the editor as unsaved changes until **SAVE**. XCSE does not bundle or launch the
+Optimizer app.
+
+Version 24.0.5 added built-in **Schedule I** support to the Save Editor (local
 `SaveGame_1` to `SaveGame_5` discovery, Money, Rank, Time, Game, Metadata and player-cash
 forms, All values and RAW JSON) and a built-in Schedule I preset for Xbox Cloud Sync whose
 SCID is read from Xbox Title Hub at download.
 
 Version 24.0.3 added **NMSE** as an optional external editor inside the Save Editor tab.
-The **NMSE** view detects and launches an installed NMSE copy, exports a cloud download to
-its `nmse` folder, compares the original and modified files, and imports edits with JSON
-validation, a verified timestamped backup, atomic writes and rollback. Cloud Sync adds
-**EXPORT TO NMSE** and **IMPORT FROM NMSE**; the Dashboard and Save Tools open the NMSE
-editor view directly. The built-in graphical editor, raw JSON view and save codec from
-24.0.2 are unchanged, and XCSE still does not bundle or redistribute NMSE.
+The built-in graphical editor, raw JSON view and save codec from 24.0.2 are unchanged, and
+XCSE still does not bundle or redistribute NMSE.
 
 Version, product name, publisher and copyright are the same in the window title, header
 badge, About dialog, `xbox_save_editor/__init__.py`, `pyproject.toml`, `version_info.txt`,
 `installer/XCSE.iss`, `XCSE.spec`, the build scripts, `README.md`, `CHANGELOG.md` and
 `TESTING_REPORT.md` — checked by `tests/test_release_metadata.py`.
 
-See [CHANGELOG.md](CHANGELOG.md) for the full 24.0.5 change list.
+See [CHANGELOG.md](CHANGELOG.md) for the full 24.0.6 change list.
 
 ---
 
-© 2026 Dagger Development Team · XCSE - Xbox Cloud Save Editor · Version 24.0.5
+© 2026 Dagger Development Team · XCSE - Xbox Cloud Save Editor · Version 24.0.6

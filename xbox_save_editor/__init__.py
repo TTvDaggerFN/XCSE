@@ -5,7 +5,7 @@ Published by Dagger Development Team.
 
 APP_NAME = "XCSE - Xbox Cloud Save Editor"
 APP_SHORT_NAME = "XCSE"
-APP_VERSION = "24.0.5"
+APP_VERSION = "24.0.6"
 APP_PUBLISHER = "Dagger Development Team"
 APP_COPYRIGHT = "\u00a9 2026 Dagger Development Team"
 APP_TAGLINE = "Backup  /  Edit  /  Recover  /  Sync"

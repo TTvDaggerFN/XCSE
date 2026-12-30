@@ -121,6 +121,14 @@ class StaticGuiOptionTests(unittest.TestCase):
                                 "schedule_one.find_local_saves"):
             self.assertIn(needed_schedule, text)
         self.assertIn("Schedule I", text)
+        # Tazmd NMS Corvette Optimizer ship file export/import is wired to Starships.
+        for needed_corvette in ("def _add_ship_file_controls", "def export_ship_file",
+                                "def import_ship_file", "EXPORT SHIP FILE", "IMPORT SHIP FILE",
+                                "corvette_optimizer.ship_slots", "corvette_optimizer.export_ship",
+                                "corvette_optimizer.import_ship_file",
+                                'section_id == "starships"'):
+            self.assertIn(needed_corvette, text)
+        self.assertIn("Tazmd", text)
         self.assertIn("Save Tools", text)
         self.assertIn("All values", text)
         # The editor panel must contain both views and the raw panel must be inside editor_body.

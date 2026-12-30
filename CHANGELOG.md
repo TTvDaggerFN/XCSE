@@ -3,6 +3,39 @@
 All notable changes to **XCSE - Xbox Cloud Save Editor** by **Dagger Development Team**.
 This project follows a simple version scheme. Copyright © 2026 Dagger Development Team.
 
+## [24.0.6] - 2026-12-30
+
+### Added
+
+- **Tazmd NMS Corvette Optimizer ship file support** in the built-in Save Editor
+  (`xbox_save_editor/corvette_optimizer.py`):
+  - **Starships → EXPORT SHIP FILE…** writes `.nmscorv`, `.nmsship` (ZIP with
+    `objects.json`, `so.json`, `ccd.json`) or `.so` (ship ownership only), using the
+    Optimizer 2.1.1 key maps and readable names. `.nmscorv`/`.nmsship` require a
+    matching `PlayerShipBase` Corvette build; `.so` works for any ship slot with a
+    ShipOwnership record. An existing export target gets a backup before atomic
+    replacement; an identical target is not rewritten.
+  - **Starships → IMPORT SHIP FILE…** reads `.nmscorv`, `.nmsship`, `.so`, objects JSON
+    arrays and full base JSON. It replaces build objects and ship ownership (ownership
+    only for `.so`, objects only for an array), preserves target base `UserData`,
+    `BaseType`, position and other base fields, handles `Default` names with the file
+    stem, and keeps imports as unsaved editor changes for **UNDO** or **SAVE** with the
+    normal backup workflow.
+  - Raw and readable save key styles are converted both ways; unknown keys are
+    preserved. Adds `tests/test_corvette_optimizer.py`, an `XCSE.spec` hidden import and
+    About/README notes.
+
+### Changed
+
+- Version bumped to **24.0.6** in metadata, installer, spec, build scripts, tests and docs.
+
+### Notes and limits
+
+- Checked with synthetic saves and synthetic Optimizer files built from the public
+  Optimizer 2.1.1 format. The Windows Optimizer app, a real Corvette ship file and real
+  game/cloud saves were not tested here.
+- The GUI controls were not opened in the Linux build environment (no Tkinter/display).
+
 ## [24.0.5] - 2026-12-28
 
 Built-in **Schedule I** save support.
@@ -294,4 +327,4 @@ module, hardened file handling, and set version 24.0.1 everywhere.
 
 ---
 
-© 2026 Dagger Development Team · XCSE - Xbox Cloud Save Editor · Version 24.0.5
+© 2026 Dagger Development Team · XCSE - Xbox Cloud Save Editor · Version 24.0.6

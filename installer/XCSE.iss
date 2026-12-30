@@ -1,10 +1,10 @@
-﻿; Inno Setup 6 script for XCSE - Xbox Cloud Save Editor 24.0.5
+﻿; Inno Setup 6 script for XCSE - Xbox Cloud Save Editor 24.0.6
 ; Compile after building dist\XCSE\XCSE.exe:
 ;   ISCC.exe installer\XCSE.iss
-; Output: Output\XCSE_v24.0.5_Setup.exe
+; Output: Output\XCSE_v24.0.6_Setup.exe
 
 #define MyAppName "XCSE - Xbox Cloud Save Editor"
-#define MyAppVersion "24.0.5"
+#define MyAppVersion "24.0.6"
 #define MyAppPublisher "Dagger Development Team"
 #define MyAppCopyright "© 2026 Dagger Development Team"
 #define MyAppExeName "XCSE.exe"
@@ -16,7 +16,7 @@ AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 AppCopyright={#MyAppCopyright}
-VersionInfoVersion=24.0.5.0
+VersionInfoVersion=24.0.6.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName} Setup
 VersionInfoProductName={#MyAppName}
@@ -26,7 +26,7 @@ DefaultDirName={autopf}\XCSE
 DefaultGroupName=XCSE
 DisableProgramGroupPage=yes
 OutputDir=..\Output
-OutputBaseFilename=XCSE_v24.0.5_Setup
+OutputBaseFilename=XCSE_v24.0.6_Setup
 SetupIconFile=..\assets\xcse.ico
 UninstallDisplayIcon={app}\XCSE.exe
 UninstallDisplayName={#MyAppName}
